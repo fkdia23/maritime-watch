@@ -304,11 +304,132 @@ const state = {
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 async function api(path) {
+  if (STATIC) return staticApi(path);
   const r = await fetch(path);
   if (!r.ok) throw new Error(path + " : " + r.status);
   return r.json();
 }
 const digits = (v) => (Math.abs(v) >= 100 ? 0 : Math.abs(v) >= 1 ? 1 : 3);
+
+/* --- Version en ligne (GitHub Pages) -----------------------------------------------------------
+   Pas de serveur : build_site.py recalcule toutes les 10 minutes (GitHub Actions) ce que l'API renverrait,
+   avec le même code Python, et le publie en fichiers data/*.json. La page lit ces fichiers et prend les
+   positions en direct chez Digitraffic (CORS ouvert). Seul le CO₂ instantané est recalculé ici, avec le profil
+   et les constantes exportés par le serveur. */
+const STATIC = window.MW_STATIC === true;
+const DIGITRAFFIC_LOCATIONS = "https://meri.digitraffic.fi/api/ais/v1/locations";
+const SOG_NOT_AVAILABLE = 102.3;  // valeur AIS « vitesse inconnue »
+const off = { files: new Map(), meta: null, builtUtc: null, fixes: null, fixesAt: 0, track: new Map(), liveFixes: new Map() };
+const isoUtc = (ms) => new Date(ms).toISOString().slice(0, 19);
+async function dataFile(name, fresh = true) {
+  if (!fresh && off.files.has(name)) return off.files.get(name);
+  const r = await fetch(`data/${name}`, { cache: "no-cache" });  // le navigateur revalide : 304 si rien n'a changé
+  if (!r.ok) throw new Error(`data/${name} : ${r.status}`);
+  const json = await r.json();
+  off.files.set(name, json);
+  return json;
+}
+const phaseOf = (sog) => (sog == null ? "inconnue" : sog > off.meta.transit_kn ? "transit" : sog >= off.meta.stop_kn ? "manœuvre" : "arrêt");
+function co2Now(prof, sog) {  // même formule que eco.fuel_rate_t_per_h, × CO₂ par tonne de carburant
+  if (!prof || sog == null) return null;
+  const c = off.meta, load = sog < c.stop_kn ? 0 : Math.min(1, (sog / prof.design_kn) ** 3);
+  return ((prof.p_max_kw * load * c.sfoc_main_g_kwh + prof.aux_kw * c.sfoc_aux_g_kwh) / 1e6) * c.co2_per_t_fuel;
+}
+function remember(mmsi, q, stores = [off.track, off.liveFixes]) {  // une position reçue en direct
+  for (const store of stores) {
+    const pts = store.get(mmsi) || [];
+    if (!pts.length || q.t > pts.at(-1).t) pts.push(q);
+    store.set(mmsi, pts);
+  }
+}
+async function loadPositions() {  // les 24 h du dernier calcul, puis ce qui est arrivé en direct depuis
+  const meta = await dataFile("meta.json");
+  off.meta = meta.constants; off.repo = meta.repo_url;
+  if (meta.built_utc === off.builtUtc) return;
+  const p = await dataFile("positions.json");
+  off.track = new Map();
+  for (const [m, rows] of Object.entries(p.ships))
+    off.track.set(Number(m), rows.map(([dt, lat, lon, sog, cog]) => ({ t: (p.t0 + dt) * 1000, lat, lon, sog, cog })));
+  for (const [m, pts] of off.liveFixes) for (const q of pts) remember(m, q, [off.track]);
+  off.builtUtc = meta.built_utc;
+}
+async function liveShips() {
+  await loadPositions();
+  const base = await dataFile("live.json");
+  if (!off.fixes || Date.now() - off.fixesAt > 55000) {  // Digitraffic : une fois par minute au plus
+    try {
+      const r = await fetch(DIGITRAFFIC_LOCATIONS, { headers: { "Digitraffic-User": "maritime-watch/github-pages" } });
+      if (r.ok) { off.fixes = new Map((await r.json()).features.map((f) => [f.mmsi, f])); off.fixesAt = Date.now(); }
+    } catch (e) { /* Digitraffic injoignable : on garde les positions du dernier calcul */ }
+  }
+  const now = Date.now();
+  const ships = base.ships.map((s) => {
+    const out = { ...s, lat: s.fix_lat, lon: s.fix_lon, estimated: false };
+    const f = off.fixes?.get(s.mmsi), p = f?.properties;
+    if (p && p.timestampExternal > Date.parse(s.last_ts_utc + "Z")) {  // signal plus récent que le calcul
+      const [lon, lat] = f.geometry.coordinates;
+      const sog = p.sog == null || p.sog >= SOG_NOT_AVAILABLE ? null : p.sog;
+      const cog = p.cog == null || p.cog >= 360 ? null : p.cog;
+      Object.assign(out, { fix_lat: lat, fix_lon: lon, lat, lon, sog_kn: sog, cog_deg: cog, phase: phaseOf(sog),
+                           last_ts_utc: isoUtc(p.timestampExternal), co2_now_t_per_h: co2Now(s.profile, sog) });
+      remember(s.mmsi, { t: p.timestampExternal, lat, lon, sog, cog });
+    }
+    out.fix_age_s = Math.round((now - Date.parse(out.last_ts_utc + "Z")) / 1000);
+    return out;
+  });
+  return { now_utc: isoUtc(now), ships };
+}
+function tracksStatic(minutes) {
+  const since = Date.now() - minutes * 60000, out = [];
+  for (const [mmsi, pts] of off.track) {
+    const recent = pts.filter((q) => q.t >= since);
+    if (recent.length < 2 || recent.every((q) => (q.sog ?? 0) < off.meta.stop_kn)) continue;  // immobile
+    out.push({ mmsi, path: recent.map((q) => [q.lon, q.lat]) });
+  }
+  return out;
+}
+async function atStatic(minutesAgo) {  // rejeu : dernière position de moins de 30 min avant l'instant demandé
+  const base = await dataFile("live.json", false);
+  const at = Date.now() - minutesAgo * 60000, ships = [];
+  for (const s of base.ships) {
+    let last = null;
+    for (const q of off.track.get(s.mmsi) || []) { if (q.t > at) break; if (q.t >= at - 1800000) last = q; }
+    if (last) ships.push({ mmsi: s.mmsi, name: s.name, category: s.category, category_label: s.category_label,
+                           lat: last.lat, lon: last.lon, sog_kn: last.sog, cog_deg: last.cog, phase: phaseOf(last.sog),
+                           ts_utc: isoUtc(last.t) });
+  }
+  return { at_utc: isoUtc(at), ships };
+}
+async function shipStatic(mmsi, part) {
+  if (part === "track")
+    return (off.track.get(mmsi) || []).map((q) => ({ ts_utc: isoUtc(q.t), lat: q.lat, lon: q.lon, sog_kn: q.sog, phase: phaseOf(q.sog) }));
+  const file = await dataFile(`ships/${mmsi}.json`, part === "eco");
+  if (part === "archive") return file.archive;
+  const card = structuredClone(file.eco), s = state.byMmsi.get(mmsi);
+  if (s && card.position) {  // l'état du moment vient du direct, pas du dernier calcul
+    Object.assign(card.position, { lat: s.fix_lat, lon: s.fix_lon, sog_kn: s.sog_kn, cog_deg: s.cog_deg, phase: s.phase,
+                                   last_ts_utc: s.last_ts_utc });
+    const now = card.kpis?.live?.["CO₂ en ce moment"];
+    if (now && s.co2_now_t_per_h != null)
+      Object.assign(now, { value: s.co2_now_t_per_h, low: s.co2_now_t_per_h * (1 - off.meta.spread),
+                           high: s.co2_now_t_per_h * (1 + off.meta.spread) });
+  }
+  return card;
+}
+async function staticApi(path) {
+  const [route, query] = path.split("?"), q = new URLSearchParams(query || "");
+  let m;
+  if (route === "/map/icons") return dataFile("icons.json", false);
+  if (route === "/ships/live") return liveShips();
+  if (route === "/eco/summary") return dataFile("summary.json");
+  if (route === "/eco/timeline") return dataFile("timeline.json");
+  if (route === "/zones") return dataFile("zones.json");
+  if ((m = route.match(/^\/zones\/([\w-]+)$/))) return dataFile(`zones/${m[1]}.json`);
+  if (route === "/ships/tracks") { await loadPositions(); return tracksStatic(Number(q.get("minutes") || 60)); }
+  if (route === "/ships/at") { await loadPositions(); return atStatic(Number(q.get("minutes_ago") || 0)); }
+  if ((m = route.match(/^\/ships\/(\d+)\/(eco|archive|track)$/))) { await loadPositions(); return shipStatic(Number(m[1]), m[2]); }
+  throw new Error(path + " : pas disponible en ligne");
+}
 function fr(v, d = 1) {
   if (v === null || v === undefined || Number.isNaN(v)) return "—";
   return Number(v).toLocaleString("fr-FR", { minimumFractionDigits: d, maximumFractionDigits: d });
@@ -508,10 +629,15 @@ function loop(t) {
 }
 
 /* --- En-tête : indicateurs ------------------------------------------------------------------ */
+// Tant que la collecte a moins de 24 h, les totaux couvrent moins : on dit depuis quand
+function windowText() {
+  const start = state.summary?.window_start_utc;
+  return start && Date.now() - Date.parse(start + "Z") < 23 * 3600e3 ? `depuis ${hhmm(start)} UTC` : "sur 24 h";
+}
 function renderHeader() {
   const live = $("live"), ships = state.ships;
   live.className = "live" + (state.apiDown ? " down" : state.mode === "history" ? " history" : "");
-  $("liveText").textContent = state.apiDown ? "API injoignable" : state.mode === "history" ? "Historique (rejeu)" : "En direct · AIS Digitraffic";
+  $("liveText").textContent = state.apiDown ? (STATIC ? "Données injoignables" : "API injoignable") : state.mode === "history" ? "Historique (rejeu)" : "En direct · AIS Digitraffic";
   const stopped = ships.filter((s) => s.phase === "arrêt").length;
   const known = ships.filter((s) => s.build_year).length, old = ships.filter(isOld).length;
   const co2 = state.summary?.totals?.["CO₂"];
@@ -520,7 +646,7 @@ function renderHeader() {
   $("kpis").innerHTML =
     kpi("Navires suivis (24 h)", fr(ships.length, 0), "", "var(--transit)") +
     kpi("À l'arrêt, moteurs tournants", fr(stopped, 0), ships.length ? `${fr((100 * stopped) / ships.length, 0)} %` : "", "var(--warning)") +
-    kpi("CO₂ émis, 24 h (estimé)", co2 ? value(co2) : "…", co2 ? range(co2) : "", "var(--inconnue)") +
+    kpi(`CO₂ émis ${windowText()} (estimé)`, co2 ? value(co2) : "…", co2 ? range(co2) : "", "var(--inconnue)") +
     kpi("Construits avant 2002 (amiante probable)", fr(old, 0), `sur ${fr(known, 0)} d'âge connu`, "var(--critical)") +
     kpi("Dernière mise à jour", state.lastUpdate ? state.lastUpdate.toLocaleTimeString("fr-FR", { timeZone: "UTC" }) : "—", "UTC", "var(--good)");
   if (state.mode === "live") $("ptime").textContent = state.lastUpdate ? dateFr(state.lastUpdate) : "";
@@ -663,7 +789,10 @@ function renderOverview() {
       <p class="note">Entre deux signaux AIS, un navire avance selon son cap et sa vitesse (5 minutes au plus) : position estimée.</p>
       <p>Les <b>cercles bleu clair</b> sont des zones stratégiques (Ormuz, Malacca, Suez…) : leur trafic est compté
       <b>chaque jour</b> par IMF PortWatch, ce n'est pas du temps réel. Bouton « Vue monde » à gauche.</p></div>
-    <div class="box"><h4>Plus gros émetteurs de CO₂ sur 24 h (estimé)</h4><div class="toplist">${
+    ${STATIC ? `<div class="box"><h4>Version en ligne</h4><p class="note">Positions en direct depuis Digitraffic.
+      Bilans, fiches, archives et zones recalculés toutes les 10 minutes${off.builtUtc ? ` (dernier calcul à
+      ${hhmm(off.builtUtc)} UTC)` : ""}.${off.repo ? ` <a href="${off.repo}" target="_blank" rel="noopener">Code source sur GitHub</a>.` : ""}</p></div>` : ""}
+    <div class="box"><h4>Plus gros émetteurs de CO₂ ${windowText()} (estimé)</h4><div class="toplist">${
       top.map((s) => { const live = state.byMmsi.get(s.mmsi);
         return `<div data-mmsi="${s.mmsi}"><img src="${icon(live?.category || "autre")}" alt=""><span>${esc(s.name || "Nom inconnu")}
           <small class="note" style="display:block">${esc(s.category_label)}</small></span><em>${fr(s.co2_t, 1)} t</em></div>`; }).join("")

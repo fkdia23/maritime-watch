@@ -8,6 +8,8 @@ Règle de rigueur : chaque chiffre montré dit sa nature, sa fourchette et sa so
     corrélé : déduit d'une tendance (amiante selon l'année de construction), pas mesuré sur ce navire.
 """
 
+
+
 SPREAD = 0.30  # fourchette affichée autour de chaque estimation : ±30 %
 
 SOURCES = {
