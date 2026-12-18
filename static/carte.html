@@ -1,0 +1,957 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Maritime Watch · carte en direct</title>
+<!-- Carte : MapLibre (fond de carte) + deck.gl (navires, sillages, pictogrammes) -->
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7/dist/maplibre-gl.css">
+<script src="https://unpkg.com/maplibre-gl@4.7/dist/maplibre-gl.js"></script>
+<script src="https://unpkg.com/deck.gl@9.1/dist.min.js"></script>
+<style>
+:root {
+  --bg: #0b121c; --surface: #0e1621; --card: #142030; --card-2: #1a283b; --border: #22324a;
+  --text: #e6edf5; --muted: #8fa1b8; --faint: #5f7189; --accent: #38bdf8;
+  /* phases (palette catégorielle, version sombre, validée sur #0e1621) */
+  --transit: #338ced; --manoeuvre: #e76624; --arret: #00a888; --inconnue: #6b7a8c;
+  /* états (toujours avec une icône et un texte) */
+  --good: #0aac23; --warning: #fbb315; --serious: #f18a59; --critical: #dc3c3d;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); overflow: hidden;
+  font: 13px/1.45 "Inter", "Segoe UI", Roboto, system-ui, sans-serif; }
+button { font: inherit; color: inherit; }
+.app { display: grid; grid-template-rows: 64px 1fr; height: 100vh; }
+
+/* --- En-tête -------------------------------------------------------------------------------- */
+header { display: flex; align-items: center; gap: 18px; padding: 0 16px; background: var(--surface);
+  border-bottom: 1px solid var(--border); min-width: 0; }
+.brand { display: flex; align-items: center; gap: 10px; flex: none; }
+.brand b { display: block; font-size: 16px; letter-spacing: .07em; }
+.live { display: inline-flex; align-items: center; gap: 6px; margin-top: 2px; padding: 1px 8px; border-radius: 4px;
+  border: 1px solid rgba(10,172,35,.55); background: rgba(10,172,35,.12); color: #8fe39a;
+  font-size: 10px; font-weight: 650; letter-spacing: .06em; text-transform: uppercase; white-space: nowrap; }
+.live i { width: 7px; height: 7px; border-radius: 50%; background: var(--good); animation: pulse 1.6s infinite; }
+.live.history { border-color: rgba(251,179,21,.55); background: rgba(251,179,21,.12); color: #fcd36b; }
+.live.history i { background: var(--warning); animation: none; }
+.live.down { border-color: rgba(220,60,61,.6); background: rgba(220,60,61,.14); color: #f19596; }
+.live.down i { background: var(--critical); animation: none; }
+@keyframes pulse { 0% { box-shadow: 0 0 0 0 rgba(10,172,35,.7); } 70% { box-shadow: 0 0 0 7px rgba(10,172,35,0); }
+  100% { box-shadow: 0 0 0 0 rgba(10,172,35,0); } }
+.kpis { display: flex; flex: 1; min-width: 0; overflow: hidden; }
+.kpi { padding: 0 14px; border-left: 1px solid var(--border); min-width: 0; flex: 0 1 auto; }
+.kpi span { display: block; color: var(--muted); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kpi b { font-size: 19px; font-weight: 650; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.kpi small { color: var(--faint); font-size: 10.5px; margin-left: 4px; white-space: nowrap; }
+.kpi .mark { display: inline-block; width: 3px; height: 15px; border-radius: 2px; margin-right: 7px; vertical-align: -2px; }
+.search { position: relative; width: 270px; flex: none; }
+.search input { width: 100%; padding: 8px 12px 8px 32px; border-radius: 8px; border: 1px solid var(--border);
+  background: var(--card); color: var(--text); font: inherit; outline: none; }
+.search input:focus { border-color: var(--accent); }
+.search svg { position: absolute; left: 10px; top: 9px; }
+.results { position: absolute; top: 40px; left: 0; right: 0; z-index: 30; display: none; max-height: 340px; overflow: auto;
+  background: var(--card); border: 1px solid var(--border); border-radius: 8px; box-shadow: 0 10px 30px rgba(0,0,0,.45); }
+.results div { display: flex; gap: 8px; align-items: center; padding: 7px 10px; cursor: pointer; }
+.results div:hover { background: var(--card-2); }
+.results img { width: 22px; height: 22px; }
+.results small { color: var(--muted); display: block; font-size: 11px; }
+
+/* --- Corps : filtres | carte | inspection ---------------------------------------------------- */
+main { display: grid; grid-template-columns: 238px minmax(0, 1fr) 420px; min-height: 0; }
+aside { background: var(--surface); overflow: auto; min-width: 0; }
+aside.filters { border-right: 1px solid var(--border); padding: 14px 12px 18px; }
+aside.panel { border-left: 1px solid var(--border); }
+h3 { margin: 16px 0 8px; font-size: 11px; letter-spacing: .09em; text-transform: uppercase; color: var(--muted); font-weight: 700; }
+h3:first-child { margin-top: 0; }
+.type, .zone { display: flex; align-items: center; gap: 9px; width: 100%; margin-bottom: 5px; padding: 5px 8px;
+  border: 1px solid var(--border); border-radius: 7px; background: var(--card); cursor: pointer; text-align: left; }
+.type:hover, .zone:hover { border-color: #33496a; }
+.type img { width: 24px; height: 24px; flex: none; }
+.type em { margin-left: auto; font-style: normal; color: var(--muted); font-variant-numeric: tabular-nums; }
+.type.off { opacity: .38; }
+.zone { padding: 7px 9px; }
+.zone svg { flex: none; }
+.zone span small { display: block; color: var(--faint); font-size: 10.5px; line-height: 1.3; }
+.zone.on { border-color: var(--accent); background: var(--card-2); }
+.subh { margin: 10px 0 6px; color: var(--faint); font-size: 10.5px; letter-spacing: .06em; text-transform: uppercase; }
+.zicon { width: 46px; height: 46px; flex: none; display: grid; place-items: center; border-radius: 50%; background: #1b3550; }
+.chart text { fill: var(--muted); font-size: 10px; }
+.chart line.grid { stroke: #1f2d42; }
+.leg { display: flex; flex-wrap: wrap; gap: 4px 14px; margin-bottom: 6px; font-size: 11.5px; color: var(--muted); }
+.leg i { display: inline-block; width: 14px; height: 3px; border-radius: 2px; vertical-align: middle; margin-right: 6px; }
+.hbar { display: grid; grid-template-columns: 150px 1fr 40px; align-items: center; gap: 8px; margin: 5px 0; font-size: 12px; }
+.hbar b { display: block; height: 10px; border-radius: 0 4px 4px 0; background: var(--transit); min-width: 2px; }
+.hbar em { font-style: normal; text-align: right; font-variant-numeric: tabular-nums; }
+.check { display: flex; gap: 9px; align-items: flex-start; margin-bottom: 6px; padding: 8px; cursor: pointer;
+  border: 1px solid var(--border); border-radius: 7px; background: var(--card); }
+.check input { margin: 2px 0 0; accent-color: var(--accent); }
+.check .sw { margin-left: auto; flex: none; width: 12px; height: 12px; border-radius: 50%; margin-top: 3px; border: 2px solid; }
+.check.on { border-color: #3a5277; background: var(--card-2); }
+.legend div { display: flex; align-items: center; gap: 8px; padding: 2px 2px; }
+.legend i { width: 10px; height: 10px; border-radius: 50%; flex: none; box-shadow: 0 0 0 2px var(--surface); }
+.legend em { margin-left: auto; font-style: normal; color: var(--muted); font-variant-numeric: tabular-nums; }
+.credit { margin-top: 16px; color: var(--faint); font-size: 11px; }
+.credit a { color: var(--muted); }
+
+/* --- Carte et lecteur ---------------------------------------------------------------------- */
+#map { position: relative; min-width: 0; }
+.maplibregl-ctrl-attrib { background: rgba(14,22,33,.75) !important; color: var(--muted); font-size: 10px; }
+.maplibregl-ctrl-attrib a { color: var(--muted) !important; }
+.maplibregl-ctrl-group { background: var(--card) !important; border: 1px solid var(--border); }
+.maplibregl-ctrl-group button + button { border-top: 1px solid var(--border) !important; }
+.maplibregl-ctrl-group button span { filter: invert(.85); }
+.player { position: absolute; left: 50%; bottom: 26px; transform: translateX(-50%); z-index: 5;
+  width: min(660px, calc(100% - 32px)); padding: 10px 14px 12px; border-radius: 10px;
+  background: rgba(17,27,40,.95); border: 1px solid var(--border); box-shadow: 0 10px 30px rgba(0,0,0,.4); }
+.prow { display: flex; align-items: center; gap: 10px; }
+.ptitle { font-weight: 650; letter-spacing: .04em; white-space: nowrap; }
+.ptitle b { color: #8fe39a; }
+.ptitle b.hist { color: #fcd36b; }
+.pbtn { width: 30px; height: 30px; border-radius: 7px; border: 1px solid var(--border); background: var(--card-2); cursor: pointer;
+  display: grid; place-items: center; flex: none; }
+.pbtn:hover { border-color: var(--accent); }
+.golive { margin-left: auto; padding: 4px 10px; border-radius: 6px; border: 1px solid var(--border); background: var(--card-2);
+  cursor: pointer; font-size: 11.5px; }
+input[type=range] { flex: 1; accent-color: var(--transit); }
+.sparks { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 8px; }
+.spark span { display: flex; justify-content: space-between; color: var(--muted); font-size: 11px; }
+.spark span b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.spark svg { display: block; width: 100%; height: 34px; cursor: crosshair; }
+
+/* --- Panneau d'inspection ------------------------------------------------------------------ */
+.phead { display: flex; align-items: center; justify-content: space-between; padding: 12px 16px;
+  border-bottom: 1px solid var(--border); position: sticky; top: 0; background: var(--surface); z-index: 2; }
+.phead h2 { margin: 0; font-size: 12px; letter-spacing: .09em; text-transform: uppercase; color: var(--muted); }
+.close { width: 28px; height: 28px; border: 0; border-radius: 6px; background: transparent; cursor: pointer; font-size: 18px; color: var(--muted); }
+.close:hover { background: var(--card); color: var(--text); }
+.pbody { padding: 14px 16px 22px; }
+.ship { display: flex; gap: 12px; align-items: center; }
+.ship img { width: 46px; height: 46px; flex: none; }
+.ship h1 { margin: 0; font-size: 18px; letter-spacing: .02em; text-transform: uppercase; line-height: 1.2; }
+.ship p { margin: 2px 0 0; color: var(--muted); }
+.badges { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 0; }
+.badge { display: inline-flex; align-items: center; gap: 5px; padding: 2px 8px; border-radius: 4px; font-size: 11px; font-weight: 650;
+  letter-spacing: .02em; border: 1px solid; }
+.badge.critical { color: #f19596; border-color: rgba(220,60,61,.6); background: rgba(220,60,61,.12); }
+.badge.warning { color: #fcd36b; border-color: rgba(251,179,21,.55); background: rgba(251,179,21,.1); }
+.badge.good { color: #8fe39a; border-color: rgba(10,172,35,.55); background: rgba(10,172,35,.1); }
+.badge.neutral { color: var(--muted); border-color: var(--border); background: var(--card); }
+.score { display: flex; gap: 14px; align-items: center; margin: 12px 0 4px; padding: 10px 14px; border-radius: 9px;
+  border: 1px solid var(--border); background: var(--card); }
+.score small { display: block; color: var(--muted); font-size: 11px; letter-spacing: .05em; text-transform: uppercase; }
+.score b { font-size: 22px; font-variant-numeric: tabular-nums; }
+.score p { margin: 2px 0 0; color: var(--muted); font-size: 11.5px; }
+.tabs { display: grid; grid-template-columns: repeat(5, 1fr); margin: 14px -16px 12px; padding: 0 8px; border-bottom: 1px solid var(--border); }
+.tabs button { padding: 8px 2px; border: 0; background: none; cursor: pointer; color: var(--muted); line-height: 1.25;
+  border-bottom: 2px solid transparent; font-size: 12px; }
+.tabs button:hover { color: var(--text); }
+.tabs button.on { color: var(--text); border-bottom-color: var(--accent); }
+.box { margin-bottom: 12px; padding: 12px; border: 1px solid var(--border); border-radius: 9px; background: var(--card); }
+.box h4 { margin: 0 0 9px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.box p { margin: 4px 0; }
+.note { color: var(--faint); font-size: 11.5px; }
+.facts { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; }
+.facts dt { color: var(--muted); }
+.facts dd { margin: 0; }
+.facts a { color: var(--accent); }
+.tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.tile { position: relative; padding: 9px 10px; border-radius: 8px; background: var(--card-2); border: 1px solid var(--border); cursor: help; }
+.tile span { display: block; color: var(--muted); font-size: 11px; padding-right: 52px; }
+.tile b { display: block; font-size: 16px; font-variant-numeric: tabular-nums; margin-top: 1px; }
+.tile small { color: var(--faint); font-size: 10.5px; }
+.nat { position: absolute; top: 7px; right: 7px; padding: 0 5px; border-radius: 3px; font-size: 9.5px; font-style: normal;
+  text-transform: uppercase; letter-spacing: .04em; color: var(--muted); border: 1px solid var(--border); }
+.nat.mesuré { border-style: solid; color: #b9c7d8; }
+.nat.estimé { border-style: dashed; }
+.nat.corrélé { border-style: dotted; }
+.steps { display: grid; grid-template-columns: repeat(5, 1fr); text-align: center; position: relative; margin-top: 6px; }
+.steps::before { content: ""; position: absolute; top: 10px; left: 10%; right: 10%; height: 2px; background: var(--border); }
+.step { position: relative; }
+.step i { display: grid; place-items: center; width: 22px; height: 22px; margin: 0 auto 6px; border-radius: 50%;
+  border: 2px solid var(--faint); background: var(--surface); font-style: normal; font-size: 11px; }
+.step.done i { border-color: var(--good); background: var(--good); color: #062b0d; }
+.step.now i { border-color: var(--accent); box-shadow: 0 0 0 4px rgba(56,189,248,.18); }
+.step b { display: block; font-size: 11.5px; }
+.step small { color: var(--muted); font-size: 10.5px; }
+table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+th { text-align: left; color: var(--muted); font-weight: 600; padding: 4px 6px; border-bottom: 1px solid var(--border); }
+td { padding: 4px 6px; border-bottom: 1px solid #1c2a3e; }
+td.n, th.n { text-align: right; }
+.tox { display: flex; gap: 8px; padding: 6px 0; border-bottom: 1px solid #1c2a3e; }
+.tox:last-child { border-bottom: 0; }
+.tox .ic { flex: none; width: 16px; text-align: center; }
+.tox small { display: block; color: var(--faint); }
+ul.rules { margin: 4px 0 0; padding-left: 18px; }
+ul.rules li { margin: 3px 0; }
+.toplist div { display: flex; align-items: center; gap: 8px; padding: 6px 4px; border-bottom: 1px solid #1c2a3e; cursor: pointer; }
+.toplist div:hover { background: var(--card-2); }
+.toplist img { width: 24px; height: 24px; }
+.toplist em { margin-left: auto; font-style: normal; font-variant-numeric: tabular-nums; }
+.bars rect.bar { fill: var(--transit); }
+.bars rect.bar:hover { fill: #6aabf1; }
+.bars text { fill: var(--muted); font-size: 10px; }
+.loading { color: var(--muted); padding: 30px 0; text-align: center; }
+@media (max-width: 1450px) { .kpi:nth-child(5) { display: none; } .search { width: 230px; } }
+@media (max-width: 1250px) { main { grid-template-columns: 210px minmax(0, 1fr) 370px; } }
+@media (max-width: 1050px) { .kpi:nth-child(4) { display: none; } .search { width: 200px; } }
+</style>
+</head>
+<body>
+<div class="app">
+  <header>
+    <div class="brand">
+      <svg width="34" height="34" viewBox="0 0 34 34" fill="none" stroke="#38bdf8" stroke-width="2.4">
+        <circle cx="17" cy="17" r="11"/><circle cx="17" cy="17" r="4.5" fill="#38bdf8"/>
+        <path d="M17 1v6M17 27v6M1 17h6M27 17h6"/></svg>
+      <div><b>MARITIME WATCH</b><span class="live" id="live"><i></i><span id="liveText">En direct · AIS Digitraffic</span></span></div>
+    </div>
+    <div class="kpis" id="kpis"></div>
+    <div class="search">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#8fa1b8" stroke-width="2.4"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
+      <input id="search" placeholder="Rechercher un navire (nom, IMO, MMSI)" autocomplete="off">
+      <div class="results" id="results"></div>
+    </div>
+  </header>
+
+  <main>
+    <aside class="filters">
+      <h3>Types de navires</h3>
+      <div id="types"></div>
+      <h3>Vigilance environnementale</h3>
+      <label class="check" id="chkStopped"><input type="checkbox" data-key="stopped">
+        <span>Surligner les navires à l'arrêt, moteurs tournants (&lt; 1 nœud)</span><i class="sw" style="border-color:var(--warning)"></i></label>
+      <label class="check" id="chkOld"><input type="checkbox" data-key="old">
+        <span>Surligner les navires construits avant 2002 (amiante probable)</span><i class="sw" style="border-color:var(--critical)"></i></label>
+      <label class="check on"><input type="checkbox" data-key="trails" checked>
+        <span>Sillages de la dernière heure</span></label>
+      <h3>Couleur : phase</h3>
+      <div class="legend" id="legend"></div>
+      <h3>Zones stratégiques · trafic quotidien</h3>
+      <button class="zone" id="world"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2">
+        <circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/></svg>Vue monde</button>
+      <div class="subh">Zones à forte influence</div>
+      <div id="szones-influence"></div>
+      <div class="subh">Autres détroits européens</div>
+      <div id="szones-europe"></div>
+      <p class="note">IMF PortWatch compte chaque jour les navires de commerce, avec quelques jours de décalage :
+        ce n'est pas du temps réel.</p>
+      <h3>Zones en direct (Finlande)</h3>
+      <div id="zones"></div>
+      <p class="credit">Positions : Fintraffic / digitraffic.fi, licence CC BY 4.0. Navires de pêche filtrés à la source,
+        militaires exclus, plaisance sans nom. Fond de carte © OpenStreetMap, © CARTO.</p>
+    </aside>
+
+    <div id="map">
+      <div class="player">
+        <div class="prow">
+          <button class="pbtn" id="play" title="Rejouer les dernières 24 h"></button>
+          <span class="ptitle"><b id="pmode">DIRECT</b> · <span id="ptime"></span></span>
+          <button class="golive" id="golive">Revenir au direct</button>
+        </div>
+        <div class="prow" style="margin-top:6px"><input type="range" id="slider" min="-1440" max="0" step="5" value="0"
+             aria-label="Instant affiché (minutes avant maintenant)"></div>
+        <div class="sparks">
+          <div class="spark"><span>CO₂ estimé de la flotte (UTC) <b id="v1"></b></span><svg id="sp1"></svg></div>
+          <div class="spark"><span>Navires en transit (UTC) <b id="v2"></b></span><svg id="sp2"></svg></div>
+        </div>
+      </div>
+    </div>
+
+    <aside class="panel">
+      <div class="phead"><h2 id="ptitle">Inspection du navire</h2><button class="close" id="close" title="Fermer la fiche">×</button></div>
+      <div class="pbody" id="panel"><div class="loading">Chargement…</div></div>
+    </aside>
+  </main>
+</div>
+
+<script>
+/* ============================================================================================
+   Maritime Watch · carte en direct. Lit l'API du même serveur :
+     /ships/live (positions, toutes les 20 s)  /ships/tracks (sillages)  /ships/at (rejeu 24 h)
+     /ships/{mmsi}/eco, /track, /archive (fiche)  /eco/summary, /eco/timeline, /map/icons
+     /zones, /zones/{id} (zones stratégiques : trafic QUOTIDIEN d'IMF PortWatch, pas du temps réel)
+   Entre deux signaux, chaque navire avance selon son cap et sa vitesse (5 min au plus) :
+   c'est une position estimée, signalée comme telle dans la fiche.
+   ============================================================================================ */
+const PHASES = {
+  "transit":  { label: "En transit (> 5 nœuds)",                  css: "--transit",   rgb: [51, 140, 237] },
+  "manœuvre": { label: "En manœuvre (1 à 5 nœuds)",               css: "--manoeuvre", rgb: [231, 102, 36] },
+  "arrêt":    { label: "À l'arrêt, moteurs tournants (< 1 nœud)", css: "--arret",     rgb: [0, 168, 136] },
+  "inconnue": { label: "Vitesse inconnue",                        css: "--inconnue",  rgb: [107, 122, 140] },
+};
+const WARNING = [251, 179, 21], CRITICAL = [220, 60, 61], ACCENT = [56, 189, 248], SURFACE = [14, 22, 33];
+const BALTIC = [[17.0, 57.6], [32.6, 66.0]];
+const WORLD = [[-20, -4], [120, 60]];  // de Gibraltar à Macao
+const AREAS = [  // zones suivies en direct, navire par navire (Digitraffic)
+  { name: "Vue d'ensemble", bounds: BALTIC },
+  { name: "Helsinki – Tallinn", center: [24.85, 59.8], zoom: 8.4 },
+  { name: "Port d'Helsinki", center: [24.96, 60.155], zoom: 11.6 },
+  { name: "Archipel de Turku et Åland", center: [21.1, 60.15], zoom: 8 },
+  { name: "Golfe de Finlande, à l'est", center: [27.8, 60.0], zoom: 7.6 },
+  { name: "Golfe de Botnie", center: [21.4, 63.2], zoom: 6.2 },
+];
+const MAX_PROJECT_S = 300, MAX_GAP_S = 1800;
+const FIT_PADDING = { top: 30, right: 40, bottom: 190, left: 30 };  // le lecteur occupe le bas de la carte
+
+const state = {
+  ships: [], byMmsi: new Map(), tracks: [], history: [], mode: "live", minutesAgo: 0,
+  off: new Set(), stopped: false, old: false, trails: true,
+  selected: null, card: null, archive: null, selTrack: [], tab: "cycle", zones: [], zone: null,
+  icons: null, summary: null, timeline: { since_utc: null, points: [] }, zoom: 5, lastUpdate: null, apiDown: false,
+};
+
+/* --- Outils ------------------------------------------------------------------------------- */
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+async function api(path) {
+  const r = await fetch(path);
+  if (!r.ok) throw new Error(path + " : " + r.status);
+  return r.json();
+}
+const digits = (v) => (Math.abs(v) >= 100 ? 0 : Math.abs(v) >= 1 ? 1 : 3);
+function fr(v, d = 1) {
+  if (v === null || v === undefined || Number.isNaN(v)) return "—";
+  return Number(v).toLocaleString("fr-FR", { minimumFractionDigits: d, maximumFractionDigits: d });
+}
+// « 1 navire », « 2 navires » : le mot perd son « s » sous 2 (après arrondi)
+const plural = (n, word) => (Math.abs(Math.round(n)) < 2 ? word.replace(/s$/, "") : word);
+// comptages et pourcentages : au plus une décimale, jamais « 0,714 par jour »
+const decimals = (f) => (f.unit === "navires" ? 0 : ["par jour", "%"].includes(f.unit) ? (Math.abs(f.value) >= 100 ? 0 : 1)
+  : digits(f.value));
+const value = (f) => (f ? `${fr(f.value, decimals(f))} ${f.unit === "navires" ? plural(f.value, "navires") : f.unit}` : "—");
+const range = (f) => (f && f.low !== f.high ? `${fr(f.low, digits(f.value))} à ${fr(f.high, digits(f.value))}` : "");
+const hhmm = (iso) => (iso ? iso.slice(11, 16) : "—");
+const shipName = (s) => s.name || (s.category === "plaisance" ? "Plaisance (nom masqué)" : "Nom inconnu");
+const icon = (cat) => (state.icons ? state.icons.legend[cat] || state.icons.legend.autre : "");
+const phaseRgb = (p) => (PHASES[p] || PHASES.inconnue).rgb;
+const isOld = (s) => s.build_year && s.build_year < 2002;
+function age(seconds) {
+  if (seconds < 90) return `${Math.round(seconds)} s`;
+  if (seconds < 5400) return `${Math.round(seconds / 60)} min`;
+  return `${fr(seconds / 3600, 1)} h`;
+}
+function dateFr(d) {
+  return d.toLocaleString("fr-FR", { timeZone: "UTC", day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" }) + " UTC";
+}
+
+/* --- Position estimée entre deux signaux --------------------------------------------------- */
+function projected(s, now) {
+  const ageS = (now - s.fixT) / 1000;
+  if (s.sog_kn == null || s.cog_deg == null || s.sog_kn < 1 || ageS <= 0 || ageS > MAX_GAP_S) return [s.fix_lon, s.fix_lat];
+  const nm = (s.sog_kn * Math.min(ageS, MAX_PROJECT_S)) / 3600, rad = (s.cog_deg * Math.PI) / 180;
+  return [s.fix_lon + (nm * Math.sin(rad)) / (60 * Math.cos((s.fix_lat * Math.PI) / 180)), s.fix_lat + (nm * Math.cos(rad)) / 60];
+}
+function advance(now) {
+  for (const s of state.ships) {
+    const target = projected(s, now);
+    if (s.from) {  // nouveau signal : glissement en 1,5 s depuis la position affichée, pas de saut
+      const k = Math.min(1, (now - s.blendT) / 1500);
+      s.pos = [s.from[0] + (target[0] - s.from[0]) * k, s.from[1] + (target[1] - s.from[1]) * k];
+      if (k >= 1) s.from = null;
+    } else s.pos = target;
+  }
+}
+
+/* --- Données ------------------------------------------------------------------------------- */
+async function loadLive() {
+  try {
+    const data = await api("/ships/live");
+    const now = Date.now(), byMmsi = new Map();
+    for (const s of data.ships) {
+      const prev = state.byMmsi.get(s.mmsi);
+      s.fixT = now - s.fix_age_s * 1000;
+      s.pos = prev ? prev.pos : [s.fix_lon, s.fix_lat];
+      s.from = prev ? prev.pos : null;
+      s.blendT = now;
+      byMmsi.set(s.mmsi, s);
+    }
+    state.ships = data.ships; state.byMmsi = byMmsi; state.lastUpdate = new Date(); state.apiDown = false;
+  } catch (e) { state.apiDown = true; }
+  renderHeader(); renderSidebar();
+}
+async function loadSlow() {
+  try {
+    const [summary, tracks, timeline] = await Promise.all([api("/eco/summary"), api("/ships/tracks?minutes=60"), api("/eco/timeline")]);
+    state.summary = summary; state.timeline = timeline;
+    state.tracks = tracks.map((t) => { const s = state.byMmsi.get(t.mmsi); return { ...t, category: s?.category, phase: s?.phase }; });
+    // Le rejeu commence au premier intervalle mesuré (24 h au plus)
+    const since = timeline.since_utc ? Date.parse(timeline.since_utc + "Z") : Date.now();
+    $("slider").min = -Math.min(1440, Math.floor((Date.now() - since) / 60000 / 5) * 5);
+  } catch (e) { state.apiDown = true; }
+  renderHeader(); renderSparks();
+  if (!state.selected && !state.zone) renderOverview();
+}
+async function loadZones() {
+  try { state.zones = await api("/zones"); } catch (e) { /* on réessaie plus tard */ }
+  renderZonesSidebar();
+}
+async function loadHistory() {
+  const data = await api(`/ships/at?minutes_ago=${state.minutesAgo}`);
+  state.history = data.ships.map((s) => ({ ...s, pos: [s.lon, s.lat] }));
+  $("ptime").textContent = dateFr(new Date(data.at_utc + "Z"));
+  renderSidebar();
+}
+
+/* --- Carte ---------------------------------------------------------------------------------- */
+const map = new maplibregl.Map({
+  container: "map", style: "https://basemaps.cartocdn.com/gl/dark-matter-gl-style/style.json",
+  bounds: BALTIC, fitBoundsOptions: { padding: FIT_PADDING }, attributionControl: { compact: true }, dragRotate: false,
+});
+map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "top-right");
+map.addControl(new maplibregl.ScaleControl({ unit: "metric" }), "bottom-left");
+map.on("zoom", () => { state.zoom = map.getZoom(); });
+const overlay = new deck.MapboxOverlay({ interleaved: false, layers: [], getTooltip: tooltip });
+map.addControl(overlay);
+// Dans l'onglet Streamlit, la page peut se charger cachée (taille nulle) : on suit la taille du cadre,
+// et on cadre la Baltique la première fois que la carte devient visible.
+let framed = false;
+new ResizeObserver(() => {
+  const r = $("map").getBoundingClientRect();
+  if (r.width < 200 || r.height < 200) return;
+  map.resize();
+  if (!framed) { framed = true; if (!state.selected && !state.zone) map.fitBounds(BALTIC, { padding: FIT_PADDING, duration: 0 }); }
+  renderSparks();
+}).observe($("map"));
+
+function shown() {
+  const list = state.mode === "live" ? state.ships : state.history;
+  return list.filter((s) => !state.off.has(s.category));
+}
+let frame = 0;
+const zoneRadius = (z) => 9 + Math.sqrt(z.avg_7d || 0) * 1.7;  // surface ~ trafic
+function layers() {
+  const ships = shown(), pos = (d) => d.pos, L = [];
+  if (state.zones.length) {
+    const at = (z) => [z.lon, z.lat];
+    L.push(new deck.ScatterplotLayer({ id: "zones", data: state.zones, getPosition: at, radiusUnits: "pixels",
+      getRadius: zoneRadius, getFillColor: [56, 189, 248, 45], stroked: true, lineWidthUnits: "pixels",
+      getLineColor: (z) => [...ACCENT, state.zone === z.id ? 255 : 170], getLineWidth: (z) => (state.zone === z.id ? 3 : 1.5),
+      pickable: true, onClick: (info) => info.object && selectZone(info.object.id, false),
+      updateTriggers: { getLineColor: state.zone, getLineWidth: state.zone } }));
+    L.push(new deck.TextLayer({ id: "zone-labels", data: state.zones, getPosition: at,
+      getText: (z) => (z.avg_7d == null ? z.name : `${z.name} · ${fr(z.avg_7d, 0)}/jour`), getSize: 11.5,
+      getColor: [230, 237, 245], getPixelOffset: (z) => [0, zoneRadius(z) + 12], background: true,
+      getBackgroundColor: [20, 32, 48, 220], backgroundPadding: [6, 3], fontFamily: "Segoe UI, Roboto, sans-serif",
+      characterSet: "auto" }));
+  }
+  const vigilance = ships.filter((s) => (state.stopped && s.phase === "arrêt") || (state.old && isOld(s)));
+  if (state.trails && state.mode === "live") {
+    L.push(new deck.PathLayer({ id: "trails", data: state.tracks.filter((t) => !state.off.has(t.category)),
+      getPath: (d) => d.path, getColor: (d) => [...phaseRgb(d.phase), 85], widthUnits: "pixels", getWidth: 1.4,
+      jointRounded: true, capRounded: true }));
+  }
+  if (state.selTrack.length > 1) {
+    L.push(new deck.PathLayer({ id: "selected-track", data: [{ path: state.selTrack }], getPath: (d) => d.path,
+      getColor: [...ACCENT, 230], widthUnits: "pixels", getWidth: 2.6, jointRounded: true, capRounded: true }));
+  }
+  L.push(new deck.ScatterplotLayer({ id: "vigilance", data: vigilance, getPosition: pos, radiusUnits: "meters",
+    getRadius: 4300, radiusMinPixels: 7.5, radiusMaxPixels: 19, stroked: true, filled: false, lineWidthUnits: "pixels",
+    getLineWidth: 2, getLineColor: (d) => (state.old && isOld(d) ? CRITICAL : WARNING),
+    updateTriggers: { getPosition: frame, getLineColor: [state.old, state.stopped] } }));
+  L.push(new deck.ScatterplotLayer({ id: "ships", data: ships, getPosition: pos, radiusUnits: "meters", getRadius: 2600,
+    radiusMinPixels: 3.6, radiusMaxPixels: 13, getFillColor: (d) => phaseRgb(d.phase), stroked: true,
+    getLineColor: SURFACE, lineWidthUnits: "pixels", getLineWidth: 1, pickable: true, autoHighlight: true,
+    highlightColor: [255, 255, 255, 80], onClick: (info) => info.object && select(info.object.mmsi),
+    updateTriggers: { getPosition: frame, getFillColor: state.mode } }));
+  if (state.icons && state.zoom >= 7.3) {  // pictogrammes quand on zoome : sinon des points
+    L.push(new deck.IconLayer({ id: "icons", data: ships, getPosition: pos, iconAtlas: state.icons.atlas,
+      iconMapping: state.icons.mapping, getIcon: (d) => (state.icons.mapping[d.category] ? d.category : "autre"),
+      sizeUnits: "meters", getSize: 5000, sizeMinPixels: 6, sizeMaxPixels: 22, getColor: [255, 255, 255],
+      updateTriggers: { getPosition: frame } }));
+  }
+  if (state.zoom >= 9 && vigilance.length) {
+    L.push(new deck.TextLayer({ id: "speed-tags", data: vigilance, getPosition: pos,
+      getText: (d) => (d.sog_kn == null ? "vitesse ?" : `${fr(d.sog_kn, 1)} nd`), getSize: 11, getColor: [230, 237, 245],
+      getPixelOffset: [16, -14], getTextAnchor: "start", background: true, getBackgroundColor: [20, 32, 48, 230],
+      backgroundPadding: [5, 2], fontFamily: "Segoe UI, Roboto, sans-serif", characterSet: "auto",
+      updateTriggers: { getPosition: frame } }));
+  }
+  const sel = state.selected && (state.mode === "live" ? state.byMmsi.get(state.selected) : state.history.find((s) => s.mmsi === state.selected));
+  if (sel) {
+    L.push(new deck.ScatterplotLayer({ id: "selected-ring", data: [sel, sel], getPosition: pos, radiusUnits: "pixels",
+      getRadius: (d, { index }) => (index ? 26 : 17), stroked: true, filled: false, lineWidthUnits: "pixels",
+      getLineWidth: (d, { index }) => (index ? 1 : 2.5), getLineColor: (d, { index }) => [...ACCENT, index ? 90 : 255],
+      updateTriggers: { getPosition: frame } }));
+    L.push(new deck.TextLayer({ id: "selected-label", data: [sel], getPosition: pos, getText: (d) => shipName(d).toUpperCase(),
+      getSize: 12.5, getColor: [230, 237, 245], getPixelOffset: [0, 34], background: true,
+      getBackgroundColor: [20, 32, 48, 235], backgroundPadding: [7, 4], fontWeight: 700,
+      fontFamily: "Segoe UI, Roboto, sans-serif", characterSet: "auto", updateTriggers: { getPosition: frame } }));
+  }
+  return L;
+}
+const TIP_STYLE = { background: "#142030", color: "#e6edf5", border: "1px solid #22324a", borderRadius: "7px",
+  fontSize: "12px", padding: "8px 10px", lineHeight: "1.45" };
+function tooltip({ object, layer }) {
+  if (object && layer && layer.id === "zones") {
+    const word = object.kind === "port" ? "escales" : "passages";
+    return { html: `<b>${esc(object.name)}</b>` + (object.avg_7d == null ? "<br>Données en cours de chargement" :
+        `<br>${fr(object.last_total, 0)} ${plural(object.last_total, word)} le ${object.last_day.slice(8, 10)}/${object.last_day.slice(5, 7)} (dernier jour connu)` +
+        `<br>Moyenne sur 7 jours : ${fr(object.avg_7d, 0)} par jour` +
+        (object.change_pct == null ? "" : `<br>Sur un an : ${object.change_pct > 0 ? "+" : ""}${fr(object.change_pct, 0)} %`)) +
+        `<br><span style="color:#8fa1b8">IMF PortWatch · quotidien, pas en temps réel · clic : détails</span>`, style: TIP_STYLE };
+  }
+  if (!object || !layer || layer.id !== "ships") return null;
+  const co2 = object.co2_now_t_per_h == null ? "non estimable" : `${fr(object.co2_now_t_per_h, 2)} t/h (estimé)`;
+  const speed = object.sog_kn == null ? "vitesse inconnue" : `${fr(object.sog_kn, 1)} nœuds`;
+  return { html: `<b>${esc(shipName(object))}</b><br>${esc(object.category_label)}<br>${speed} · ${esc(object.phase)}` +
+      (state.mode === "live" ? `<br>CO₂ en ce moment : ${co2}` : "") + `<br><span style="color:#8fa1b8">Clic : fiche complète</span>`,
+    style: { background: "#142030", color: "#e6edf5", border: "1px solid #22324a", borderRadius: "7px",
+      fontSize: "12px", padding: "8px 10px", lineHeight: "1.45" } };
+}
+let lastDraw = 0;
+function loop(t) {
+  requestAnimationFrame(loop);
+  if (t - lastDraw < 70) return;  // ~14 images par seconde : assez fluide, peu coûteux
+  lastDraw = t; frame++;
+  if (state.mode === "live") advance(Date.now());
+  overlay.setProps({ layers: layers() });
+}
+
+/* --- En-tête : indicateurs ------------------------------------------------------------------ */
+function renderHeader() {
+  const live = $("live"), ships = state.ships;
+  live.className = "live" + (state.apiDown ? " down" : state.mode === "history" ? " history" : "");
+  $("liveText").textContent = state.apiDown ? "API injoignable" : state.mode === "history" ? "Historique (rejeu)" : "En direct · AIS Digitraffic";
+  const stopped = ships.filter((s) => s.phase === "arrêt").length;
+  const known = ships.filter((s) => s.build_year).length, old = ships.filter(isOld).length;
+  const co2 = state.summary?.totals?.["CO₂"];
+  const kpi = (label, val, small, color) =>
+    `<div class="kpi"><span>${label}</span><b><i class="mark" style="background:${color}"></i>${val}</b><small>${small}</small></div>`;
+  $("kpis").innerHTML =
+    kpi("Navires suivis (24 h)", fr(ships.length, 0), "", "var(--transit)") +
+    kpi("À l'arrêt, moteurs tournants", fr(stopped, 0), ships.length ? `${fr((100 * stopped) / ships.length, 0)} %` : "", "var(--warning)") +
+    kpi("CO₂ émis, 24 h (estimé)", co2 ? value(co2) : "…", co2 ? range(co2) : "", "var(--inconnue)") +
+    kpi("Construits avant 2002 (amiante probable)", fr(old, 0), `sur ${fr(known, 0)} d'âge connu`, "var(--critical)") +
+    kpi("Dernière mise à jour", state.lastUpdate ? state.lastUpdate.toLocaleTimeString("fr-FR", { timeZone: "UTC" }) : "—", "UTC", "var(--good)");
+  if (state.mode === "live") $("ptime").textContent = state.lastUpdate ? dateFr(state.lastUpdate) : "";
+}
+
+/* --- Filtres et légende -------------------------------------------------------------------- */
+function renderSidebar() {
+  if (!state.icons) return;
+  const list = state.mode === "live" ? state.ships : state.history;
+  const count = (cat) => list.filter((s) => s.category === cat).length;
+  $("types").innerHTML = Object.entries(state.icons.labels).map(([cat, label]) =>
+    `<button class="type ${state.off.has(cat) ? "off" : ""}" data-cat="${cat}" title="Afficher ou masquer"><img src="${icon(cat)}" alt="">${esc(label)}<em>${fr(count(cat), 0)}</em></button>`).join("");
+  const visible = shown();
+  $("legend").innerHTML = Object.entries(PHASES).map(([p, def]) =>
+    `<div><i style="background:var(${def.css})"></i>${def.label}<em>${fr(visible.filter((s) => s.phase === p).length, 0)}</em></div>`).join("");
+}
+$("types").addEventListener("click", (e) => {
+  const b = e.target.closest(".type"); if (!b) return;
+  const cat = b.dataset.cat;
+  state.off.has(cat) ? state.off.delete(cat) : state.off.add(cat);
+  renderSidebar();
+});
+document.querySelectorAll(".check input").forEach((input) => input.addEventListener("change", () => {
+  state[input.dataset.key] = input.checked;
+  input.closest(".check").classList.toggle("on", input.checked);
+}));
+$("zones").innerHTML = AREAS.map((z, i) => `<button class="zone" data-i="${i}">
+  <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#38bdf8" stroke-width="2"><circle cx="12" cy="12" r="7"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>${z.name}</button>`).join("");
+$("zones").addEventListener("click", (e) => {
+  const b = e.target.closest(".zone"); if (!b) return;
+  const z = AREAS[b.dataset.i];
+  z.bounds ? map.fitBounds(z.bounds, { padding: FIT_PADDING }) : map.flyTo({ center: z.center, zoom: z.zoom, speed: 1.3 });
+});
+const TARGET = (size, color = "#38bdf8") => `<svg width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="${color}" stroke-width="2">
+  <circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="2" fill="${color}"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>`;
+const signed = (v) => `${v > 0 ? "+" : ""}${fr(v, 0)} %`;
+function renderZonesSidebar() {
+  const button = (z) => {
+    const word = z.kind === "port" ? "escales" : "passages";
+    const info = z.avg_7d == null ? "données en cours de chargement"
+      : `${fr(z.avg_7d, 0)} ${plural(z.avg_7d, word)} par jour${z.change_pct == null ? "" : " · " + signed(z.change_pct) + " sur un an"}`;
+    return `<button class="zone ${state.zone === z.id ? "on" : ""}" data-zone="${z.id}">${TARGET(15)}<span>${esc(z.name)}<small>${info}</small></span></button>`;
+  };
+  $("szones-influence").innerHTML = state.zones.filter((z) => z.group === "influence").map(button).join("");
+  $("szones-europe").innerHTML = state.zones.filter((z) => z.group === "europe").map(button).join("");
+}
+["szones-influence", "szones-europe"].forEach((id) => $(id).addEventListener("click", (e) => {
+  const b = e.target.closest("[data-zone]"); if (b) selectZone(b.dataset.zone, true);
+}));
+$("world").addEventListener("click", () => map.fitBounds(WORLD, { padding: FIT_PADDING }));
+
+/* --- Recherche ------------------------------------------------------------------------------- */
+$("search").addEventListener("input", () => {
+  const q = $("search").value.trim().toLowerCase(), box = $("results");
+  if (q.length < 2) { box.style.display = "none"; return; }
+  const hits = state.ships.filter((s) => (s.name || "").toLowerCase().includes(q) || String(s.mmsi).startsWith(q) ||
+    (s.imo && String(s.imo).startsWith(q))).slice(0, 10);
+  box.innerHTML = hits.length ? hits.map((s) => `<div data-mmsi="${s.mmsi}"><img src="${icon(s.category)}" alt="">
+      <span>${esc(shipName(s))}<small>${esc(s.category_label)} · MMSI ${s.mmsi}${s.imo ? " · IMO " + s.imo : ""}</small></span></div>`).join("")
+    : `<div style="cursor:default;color:var(--muted)">Aucun navire vu ces dernières 24 h</div>`;
+  box.style.display = "block";
+});
+$("search").addEventListener("keydown", (e) => {
+  if (e.key === "Enter") { const first = $("results").querySelector("[data-mmsi]"); if (first) first.click(); }
+  if (e.key === "Escape") $("results").style.display = "none";
+});
+$("results").addEventListener("click", (e) => {
+  const row = e.target.closest("[data-mmsi]"); if (!row) return;
+  $("results").style.display = "none"; $("search").value = "";
+  select(Number(row.dataset.mmsi), true);
+});
+document.addEventListener("click", (e) => { if (!e.target.closest(".search")) $("results").style.display = "none"; });
+
+/* --- Lecteur : direct / historique ---------------------------------------------------------- */
+let playTimer = null, historyTimer = null;
+const PLAY = `<svg width="12" height="12" viewBox="0 0 12 12" fill="#e6edf5"><path d="M2 1l9 5-9 5z"/></svg>`;
+const PAUSE = `<svg width="12" height="12" viewBox="0 0 12 12" fill="#e6edf5"><path d="M2 1h3v10H2zM7 1h3v10H7z"/></svg>`;
+$("play").innerHTML = PLAY;
+function setTime(minutesAgo) {
+  state.minutesAgo = minutesAgo;
+  $("slider").value = -minutesAgo;
+  const live = minutesAgo === 0;
+  state.mode = live ? "live" : "history";
+  $("pmode").textContent = live ? "DIRECT" : "HISTORIQUE";
+  $("pmode").className = live ? "" : "hist";
+  $("golive").style.visibility = live ? "hidden" : "visible";
+  renderHeader(); renderSidebar(); renderSparks();
+  if (!live) { clearTimeout(historyTimer); historyTimer = setTimeout(loadHistory, 150); }
+}
+$("slider").addEventListener("input", () => { stopPlay(); setTime(-Number($("slider").value)); });
+$("golive").addEventListener("click", () => { stopPlay(); setTime(0); });
+function stopPlay() { clearInterval(playTimer); playTimer = null; $("play").innerHTML = PLAY; }
+$("play").addEventListener("click", () => {
+  if (playTimer) return stopPlay();
+  if (state.minutesAgo === 0) setTime(-Number($("slider").min));  // rejouer depuis le début
+  $("play").innerHTML = PAUSE;
+  playTimer = setInterval(() => {
+    const next = Math.max(0, state.minutesAgo - 10);  // 10 minutes par pas
+    setTime(next);
+    if (next === 0) stopPlay();
+  }, 900);
+});
+
+/* Petites courbes (une mesure par courbe, pas de double axe) */
+function spark(svgId, valueId, rows, key, color, unit, d) {
+  const svg = $(svgId), w = svg.clientWidth || 280, h = 34;
+  const end = Date.now(), start = end + Number($("slider").min) * 60e3;  // même période que le curseur
+  const pts = rows.map((r) => ({ t: Date.parse(r.start_utc + "Z"), v: r[key] })).filter((p) => p.t >= start - 900e3);
+  if (pts.length < 2 || end - start < 1800e3) { svg.innerHTML = ""; $(valueId).textContent = "collecte en cours…"; return; }
+  const max = Math.max(...pts.map((p) => p.v), 1e-9);
+  const x = (t) => Math.max(0, Math.min(w, ((t - start) / (end - start)) * w)), y = (v) => h - 3 - (v / max) * (h - 8);
+  const line = pts.map((p, i) => `${i ? "L" : "M"}${x(p.t).toFixed(1)},${y(p.v).toFixed(1)}`).join("");
+  const cursor = x(end - state.minutesAgo * 60e3);
+  svg.innerHTML = `<path d="${line}L${x(pts.at(-1).t)},${h}L${x(pts[0].t)},${h}Z" fill="${color}" opacity=".14"/>
+    <path d="${line}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/>
+    <line x1="${cursor}" x2="${cursor}" y1="0" y2="${h}" stroke="#e6edf5" stroke-width="1" opacity=".55"/>
+    <circle cx="${x(pts.at(-1).t)}" cy="${y(pts.at(-1).v)}" r="2.6" fill="${color}"/>`;
+  const label = (p) => `${fr(p.v, d)} ${unit} à ${new Date(p.t).toISOString().slice(11, 16)}`;
+  $(valueId).textContent = label(pts.at(-1));
+  svg.onmousemove = (e) => {
+    const t = start + ((e.offsetX / w) * (end - start));
+    const p = pts.reduce((a, b) => (Math.abs(b.t - t) < Math.abs(a.t - t) ? b : a));
+    $(valueId).textContent = label(p);
+  };
+  svg.onmouseleave = () => { $(valueId).textContent = label(pts.at(-1)); };
+}
+function renderSparks() {
+  spark("sp1", "v1", state.timeline.points, "co2_t_per_h", "#9fb3c8", "t/h", 1);
+  spark("sp2", "v2", state.timeline.points, "moving", "#338ced", "navires", 0);
+}
+
+/* --- Panneau : vue d'ensemble et fiche d'un navire -------------------------------------------- */
+function renderOverview() {
+  $("ptitle").textContent = "Inspection du navire";
+  const top = state.summary?.top || [];
+  $("panel").innerHTML = `<div class="box"><h4>Comment lire la carte</h4>
+      <p>Chaque point est un navire, coloré selon sa phase. En zoomant, son pictogramme apparaît.
+      <b>Cliquez sur un navire</b> (ou cherchez-le en haut) pour voir son impact environnemental, ses mesures,
+      son cycle de vie et son archive.</p>
+      <p class="note">Entre deux signaux AIS, un navire avance selon son cap et sa vitesse (5 minutes au plus) : position estimée.</p>
+      <p>Les <b>cercles bleu clair</b> sont des zones stratégiques (Ormuz, Malacca, Suez…) : leur trafic est compté
+      <b>chaque jour</b> par IMF PortWatch, ce n'est pas du temps réel. Bouton « Vue monde » à gauche.</p></div>
+    <div class="box"><h4>Plus gros émetteurs de CO₂ sur 24 h (estimé)</h4><div class="toplist">${
+      top.map((s) => { const live = state.byMmsi.get(s.mmsi);
+        return `<div data-mmsi="${s.mmsi}"><img src="${icon(live?.category || "autre")}" alt=""><span>${esc(s.name || "Nom inconnu")}
+          <small class="note" style="display:block">${esc(s.category_label)}</small></span><em>${fr(s.co2_t, 1)} t</em></div>`; }).join("")
+      || `<p class="note">Le collecteur remplit la base minute après minute.</p>`}</div>
+      <p class="note">Fourchette ±30 % ; source : OMI, quatrième étude GES (2020).</p></div>`;
+  $("panel").querySelectorAll("[data-mmsi]").forEach((row) => row.addEventListener("click", () => select(Number(row.dataset.mmsi), true)));
+}
+
+async function select(mmsi, fly = false) {
+  state.selected = mmsi; state.zone = null; renderZonesSidebar();
+  history.replaceState(null, "", "#navire=" + mmsi);
+  $("ptitle").textContent = "Inspection du navire cliqué";
+  $("panel").innerHTML = `<div class="loading">Chargement de la fiche…</div>`;
+  const live = state.byMmsi.get(mmsi);
+  if (fly && live) map.flyTo({ center: live.pos, zoom: Math.max(map.getZoom(), 9.5), speed: 1.4 });
+  try {
+    const [card, track, archive] = await Promise.all([api(`/ships/${mmsi}/eco`), api(`/ships/${mmsi}/track`), api(`/ships/${mmsi}/archive`)]);
+    if (state.selected !== mmsi) return;  // un autre navire a été cliqué entre-temps
+    state.card = card; state.archive = archive; state.selTrack = track.map((p) => [p.lon, p.lat]);
+    renderPanel();
+  } catch (e) {
+    $("panel").innerHTML = `<div class="box"><p>Fiche indisponible pour ce navire (${esc(e.message)}).</p></div>`;
+  }
+}
+$("close").addEventListener("click", () => {
+  state.selected = null; state.card = null; state.selTrack = []; state.zone = null; renderZonesSidebar();
+  history.replaceState(null, "", location.pathname);
+  renderOverview();
+});
+
+/* --- Panneau : une zone stratégique (trafic quotidien IMF PortWatch) ---------------------------- */
+async function selectZone(id, fly = true) {
+  state.zone = id; state.selected = null; state.card = null; state.selTrack = [];
+  history.replaceState(null, "", "#zone=" + id);
+  renderZonesSidebar();
+  const z = state.zones.find((x) => x.id === id);
+  if (fly && z) map.flyTo({ center: [z.lon, z.lat], zoom: z.zoom, speed: 1.6 });
+  $("ptitle").textContent = "Zone stratégique";
+  $("panel").innerHTML = `<div class="loading">Chargement de la zone…</div>`;
+  try {
+    const detail = await api(`/zones/${id}`);
+    if (state.zone === id) renderZone(detail);
+  } catch (e) {
+    $("panel").innerHTML = `<div class="box"><p>Zone indisponible (${esc(e.message)}).</p></div>`;
+  }
+}
+
+function renderZone(d) {
+  const s = d.summary, kind = d.kind === "port" ? "Port" : "Détroit";
+  const head = `<div class="ship"><div class="zicon">${TARGET(28)}</div><div><h1>${esc(d.name)}</h1>
+    <p>${kind} · navires de commerce · IMF PortWatch</p></div></div>`;
+  if (!s) {
+    $("panel").innerHTML = head + `<div class="box" style="margin-top:12px"><p>${esc(d.note_data)}</p></div>`;
+    return;
+  }
+  const day = `${s.last_day.slice(8, 10)}/${s.last_day.slice(5, 7)}/${s.last_day.slice(0, 4)}`;
+  const max = Math.max(...s.by_type_30d.map((t) => t.n), 1);
+  $("panel").innerHTML = head + `
+    <div class="badges"><span class="badge neutral">⏱ Pas en temps réel : dernier jour connu le ${day}</span>
+      ${s.change_pct == null ? "" : `<span class="badge neutral">${signed(s.change_pct)} sur un an (30 derniers jours)</span>`}</div>
+    <div class="box" style="margin-top:12px"><h4>Trafic</h4><div class="tiles">
+      ${Object.entries(d.figures).map(([k, f]) => tile(k, f, (d.notes || {})[k])).join("")}</div></div>
+    <div class="box"><h4>${d.word === "escales" ? "Escales" : "Passages"} par jour, moyenne de chaque semaine</h4>${weeklyChart(s.weekly)}</div>
+    <div class="box"><h4>Types de navires, 30 derniers jours</h4>
+      ${s.by_type_30d.map((t) => `<div class="hbar"><span>${esc(t.label)}</span><span><b style="width:${(100 * t.n) / max}%"></b></span><em>${fr(t.n, 0)}</em></div>`).join("")}
+      <p class="note">Nombre de ${d.word} sur 30 jours. Les pétroliers et chimiquiers portent le risque de marée noire.</p></div>
+    <div class="box"><h4>À savoir</h4>
+      ${d.note ? `<p>${esc(d.note)}</p>` : ""}
+      <p>Voir chaque navire en temps réel ici demanderait un flux AIS satellite, payant. PortWatch, lui, compte les navires
+      chaque jour, et ses chiffres arrivent avec quelques jours de décalage.</p>
+      <p class="note">Source : ${esc(d.source)}.</p></div>`;
+  hookWeeklyChart(s.weekly);
+}
+
+// Deux courbes de même unité (navires par jour) sur un seul axe, avec légende et lecture au survol
+const CH = { w: 380, h: 170, l: 34, r: 8, t: 8, b: 22 };
+function weeklyChart(rows) {
+  if (rows.length < 2) return `<p class="note">Pas encore assez de semaines.</p>`;
+  const top = Math.max(...rows.map((r) => r.n_total), 1);
+  const step = Math.pow(10, Math.floor(Math.log10(top))) / 2, max = Math.ceil(top / step) * step;
+  const x = (i) => CH.l + (i / (rows.length - 1)) * (CH.w - CH.l - CH.r);
+  const y = (v) => CH.t + (1 - v / max) * (CH.h - CH.t - CH.b);
+  const path = (key) => rows.map((r, i) => `${i ? "L" : "M"}${x(i).toFixed(1)},${y(r[key]).toFixed(1)}`).join("");
+  const grid = [0, max / 2, max].map((v) => `<line class="grid" x1="${CH.l}" x2="${CH.w - CH.r}" y1="${y(v)}" y2="${y(v)}"/>
+    <text x="${CH.l - 5}" y="${y(v) + 3}" text-anchor="end">${fr(v, 0)}</text>`).join("");
+  let lastLabel = -99;
+  const months = rows.map((r, i) => {
+    const first = i === 0 || r.week.slice(5, 7) !== rows[i - 1].week.slice(5, 7);
+    if (!first || i - lastLabel < 9) return "";
+    lastLabel = i;
+    const label = new Date(r.week + "T00:00:00Z").toLocaleDateString("fr-FR", { month: "short", year: "2-digit", timeZone: "UTC" });
+    const anchor = x(i) > CH.w - CH.r - 24 ? "end" : x(i) < CH.l + 24 ? "start" : "middle";  // rien de coupé aux bords
+    return `<text x="${x(i)}" y="${CH.h - 6}" text-anchor="${anchor}">${label}</text>`;
+  }).join("");
+  return `<div class="leg"><span><i style="background:#338ced"></i>Tous les navires de commerce</span>
+      <span><i style="background:#e76624"></i>Pétroliers et chimiquiers</span></div>
+    <svg class="chart" id="zchart" viewBox="0 0 ${CH.w} ${CH.h}" width="100%" style="cursor:crosshair">${grid}${months}
+      <path d="${path("n_total")}" fill="none" stroke="#338ced" stroke-width="2" stroke-linejoin="round"/>
+      <path d="${path("n_tanker")}" fill="none" stroke="#e76624" stroke-width="2" stroke-linejoin="round"/>
+      <line id="zcursor" y1="${CH.t}" y2="${CH.h - CH.b}" stroke="#e6edf5" opacity="0" stroke-width="1"/>
+      <circle id="zdot1" r="3.5" fill="#338ced" stroke="#0e1621" stroke-width="2" opacity="0"/>
+      <circle id="zdot2" r="3.5" fill="#e76624" stroke="#0e1621" stroke-width="2" opacity="0"/></svg>
+    <p class="note" id="zread">Survolez la courbe pour lire une semaine.</p>`;
+}
+function hookWeeklyChart(rows) {
+  const svg = $("zchart"); if (!svg) return;
+  const top = Math.max(...rows.map((r) => r.n_total), 1);
+  const step = Math.pow(10, Math.floor(Math.log10(top))) / 2, max = Math.ceil(top / step) * step;
+  const x = (i) => CH.l + (i / (rows.length - 1)) * (CH.w - CH.l - CH.r);
+  const y = (v) => CH.t + (1 - v / max) * (CH.h - CH.t - CH.b);
+  svg.addEventListener("mousemove", (e) => {
+    const rect = svg.getBoundingClientRect(), vx = ((e.clientX - rect.left) * CH.w) / rect.width;
+    const i = Math.max(0, Math.min(rows.length - 1, Math.round(((vx - CH.l) / (CH.w - CH.l - CH.r)) * (rows.length - 1))));
+    const r = rows[i];
+    $("zcursor").setAttribute("x1", x(i)); $("zcursor").setAttribute("x2", x(i)); $("zcursor").setAttribute("opacity", ".5");
+    [["zdot1", r.n_total], ["zdot2", r.n_tanker]].forEach(([id, v]) => {
+      $(id).setAttribute("cx", x(i)); $(id).setAttribute("cy", y(v)); $(id).setAttribute("opacity", "1"); });
+    $("zread").textContent = `Semaine du ${r.week.slice(8, 10)}/${r.week.slice(5, 7)}/${r.week.slice(0, 4)} : ` +
+      `${fr(r.n_total, 0)} ${plural(r.n_total, "navires")} par jour, dont ${fr(r.n_tanker, 0)} ` +
+      `${plural(r.n_tanker, "pétroliers")} et chimiquiers.`;
+  });
+}
+
+function tile(name, f, why) {
+  const missing = why || "Pas encore assez de données (dimensions, année ou heures observées)";
+  return `<div class="tile" title="${esc(f ? "Source : " + f.source : missing)}">
+    <span>${esc(name)}</span><b>${value(f)}</b><small>${f ? range(f) || "&nbsp;" : esc(why || "pas encore assez de données")}</small>
+    ${f ? `<em class="nat ${esc(f.nature)}">${esc(f.nature)}</em>` : ""}</div>`;
+}
+function gauge(score) {
+  const len = Math.PI * 34, color = score == null ? "#5f7189" : score >= 70 ? "#0aac23" : score >= 40 ? "#fbb315" : "#dc3c3d";
+  const filled = score == null ? 0 : (len * score) / 100;
+  return `<svg width="84" height="48" viewBox="0 0 84 48"><path d="M8 44A34 34 0 0 1 76 44" fill="none" stroke="#22324a" stroke-width="8" stroke-linecap="round"/>
+    <path d="M8 44A34 34 0 0 1 76 44" fill="none" stroke="${color}" stroke-width="8" stroke-linecap="round" stroke-dasharray="${filled} ${len}"/></svg>`;
+}
+
+function renderPanel() {
+  const c = state.card, live = state.byMmsi.get(c.mmsi), stages = Object.fromEntries(c.stages.map((s) => [s.stage, s]));
+  const tox = stages["Fin de vie"].toxics || [];
+  const asbestos = tox.find((t) => t.substance === "Amiante")?.presence;
+  const pcb = tox.find((t) => t.substance === "PCB")?.presence;
+  const dims = c.dimensions.length_m ? `${fr(c.dimensions.length_m, 0)} × ${fr(c.dimensions.width_m, 0)} m` : "dimensions inconnues";
+  const badges = [];
+  if (asbestos === "probable") badges.push(`<span class="badge critical">⚠ Amiante probable (construit avant 2002)</span>`);
+  else if (asbestos === "possible") badges.push(`<span class="badge warning">⚠ Amiante possible (2002 – 2011)</span>`);
+  if (pcb === "possible") badges.push(`<span class="badge warning">⚠ PCB possibles (avant 2000)</span>`);
+  if (live?.phase === "arrêt") badges.push(`<span class="badge warning">● À l'arrêt, moteurs tournants</span>`);
+  if (!c.position) badges.push(`<span class="badge neutral">Signal absent depuis 24 h</span>`);
+  if (c.flag?.country) badges.push(`<span class="badge neutral">Pavillon : ${esc(c.flag.country)}${c.flag.eu ? " (UE)" : ""}</span>`);
+  if (!c.estimable) badges.push(`<span class="badge neutral">Dimensions AIS manquantes : pas d'estimation</span>`);
+  const status = c.score == null ? "données insuffisantes" : c.score >= 70 ? "bon" : c.score >= 40 ? "à surveiller" : "critique";
+  const sub = Object.entries(c.scores).map(([k, s]) => `${k} : ${s ? s.score : "n. d."}`).join(" · ");
+  const TABS = [["cycle", "Cycle de vie"], ["eco", "Bilan CO₂"], ["tox", "Toxiques"], ["ue", "Fin de vie & UE"], ["archive", "Archive"]];
+  $("panel").innerHTML = `
+    <div class="ship"><img src="${icon(c.category)}" alt=""><div><h1>${esc(shipName(c))}</h1>
+      <p>${c.imo ? "IMO " + Math.round(c.imo) + " · " : ""}MMSI ${c.mmsi} · ${esc(c.category_label)} · ${dims}</p></div></div>
+    <div class="badges">${badges.join("")}</div>
+    <div class="score">${gauge(c.score)}<div><small>Score éco (indicatif)</small>
+      <b>${c.score == null ? "—" : c.score + " / 100"}</b> <span class="note">${status}</span><p>${esc(sub)}</p></div></div>
+    <nav class="tabs">${TABS.map(([k, label]) => `<button data-tab="${k}" class="${state.tab === k ? "on" : ""}">${label}</button>`).join("")}</nav>
+    <div id="tab"></div>`;
+  $("panel").querySelectorAll(".tabs button").forEach((b) => b.addEventListener("click", () => { state.tab = b.dataset.tab; renderPanel(); }));
+  $("tab").innerHTML = ({ cycle: tabCycle, eco: tabEco, tox: tabTox, ue: tabUe, archive: tabArchive })[state.tab](c, live, stages);
+}
+
+function tabCycle(c, live, stages) {
+  const year = c.build_year, ageY = c.age_years;
+  const step = (cls, sym, name, sub) => `<div class="step ${cls}"><i>${sym}</i><b>${name}</b><small>${sub}</small></div>`;
+  const pos = c.position;
+  return `<div class="box"><h4>Cycle de vie (5 étapes)</h4><div class="steps">
+      ${step("done", "✓", "Naissance", year ? year : "année inconnue")}
+      ${step(pos ? "now" : "done", pos ? "●" : "✓", "En service", ageY != null ? `${ageY} ans, en cours` : "en cours")}
+      ${step("", "", "Fin de vie", "à venir")}${step("", "", "Démantèlement", "à venir")}${step("", "", "Seconde vie", "à venir")}
+    </div></div>
+    <div class="box"><h4>En ce moment</h4>${pos ? `<dl class="facts">
+      <dt>Phase</dt><dd><i style="display:inline-block;width:9px;height:9px;border-radius:50%;background:var(${(PHASES[pos.phase] || PHASES.inconnue).css});margin-right:6px"></i>${esc((PHASES[pos.phase] || PHASES.inconnue).label)}</dd>
+      <dt>Vitesse</dt><dd>${pos.sog_kn == null ? "inconnue" : fr(pos.sog_kn, 1) + " nœuds"} <span class="note">mesuré (AIS)</span></dd>
+      <dt>Cap</dt><dd>${pos.cog_deg == null ? "inconnu" : fr(pos.cog_deg, 0) + "°"}</dd>
+      <dt>Destination</dt><dd>${esc(pos.destination || "non déclarée")} <span class="note">déclaré</span></dd>
+      <dt>Dernier signal</dt><dd>${hhmm(pos.last_ts_utc)} UTC${live ? `, il y a ${age((Date.now() - live.fixT) / 1000)}` : ""}</dd>
+      <dt>Position</dt><dd>${fr(pos.lat, 3)}° N, ${fr(pos.lon, 3)}° E ${live && live.sog_kn >= 1 ? '<span class="note">(sur la carte : position estimée entre deux signaux)</span>' : ""}</dd>
+      </dl>` : `<p class="note">Pas de signal ces dernières 24 h.</p>`}</div>
+    <div class="box"><h4>Identité</h4><dl class="facts">
+      <dt>MMSI</dt><dd>${c.mmsi}</dd><dt>IMO</dt><dd>${c.imo ? Math.round(c.imo) : "—"}</dd>
+      <dt>Catégorie</dt><dd>${esc(c.category_label)}</dd>
+      <dt>Dimensions</dt><dd>${c.dimensions.length_m ? `${fr(c.dimensions.length_m, 0)} m × ${fr(c.dimensions.width_m, 0)} m <span class="note">déclaré (AIS)</span>` : "inconnues"}</dd>
+      <dt>Pavillon</dt><dd>${esc(c.flag?.country || "non identifié")} <span class="note">déclaré (MMSI)</span></dd>
+      <dt>Mise en service</dt><dd>${year || "inconnue"} ${year ? '<span class="note">Wikidata</span>' : ""}</dd>
+      <dt>Chantier</dt><dd>${esc(c.builder || "inconnu")}</dd>
+      ${c.wikidata ? `<dt>Wikidata</dt><dd><a href="https://www.wikidata.org/wiki/${esc(c.wikidata)}" target="_blank" rel="noopener">${esc(c.wikidata)}</a></dd>` : ""}
+    </dl></div>
+    <div class="box"><h4>Détail du score</h4>${Object.entries(c.scores).map(([k, s]) =>
+      `<p><b>${esc(k)}</b> : ${s ? s.score + " / 100" : "non disponible"}${s ? `<br><span class="note">${esc(s.details.join(" ; "))}</span>` : ""}</p>`).join("")}
+      <p class="note">Score indicatif : profil (âge, amiante, PCB) et exploitation (temps à l'arrêt, intensité CO₂ comparée à sa catégorie). Fin de vie : connue après démantèlement.</p></div>`;
+}
+
+function tabEco(c) {
+  const lv = c.kpis.live, lf = c.kpis.life;
+  return `<div class="box"><h4>Mesures et estimations, dernières 24 h</h4><div class="tiles">
+      ${Object.entries(lv).map(([k, f]) => tile(k, f)).join("")}</div>
+      <p class="note">CO₂, carburant et SOx : estimés à partir de la vitesse mesurée et d'un profil type de sa catégorie (±30 %).
+      Survolez une valeur pour voir sa source.</p></div>
+    <div class="box"><h4>Sur toute sa vie (projection)</h4><div class="tiles">
+      ${Object.entries(lf).map(([k, f]) => tile(k, f)).join("")}</div>
+      <p class="note">Carburant et CO₂ d'exploitation = rythme observé × 8 760 h × ${c.age_years ?? "?"} ans : une tendance (corrélé),
+      pas une mesure. Il faut au moins 1 h d'observation et l'année de mise en service.</p></div>`;
+}
+
+function tabTox(c, live, stages) {
+  const end = stages["Fin de vie"], tox = end.toxics || [];
+  const iconFor = (t) => ((t.substance === "Amiante" || t.substance === "PCB") && (t.presence === "probable" || t.presence === "possible")
+    ? `<span style="color:${t.presence === "probable" ? "var(--critical)" : "var(--warning)"}">⚠</span>` : `<span style="color:var(--faint)">●</span>`);
+  const hazardous = end.figures["Matières dangereuses"];
+  return `<div class="box"><h4>Inventaire toxique estimé</h4>
+      ${tox.map((t) => `<div class="tox"><span class="ic">${iconFor(t)}</span><div><b>${esc(t.substance)}</b> :
+        présence ${esc(t.presence || "inconnue (année manquante)")} <span class="note">corrélé</span> ·
+        ${t.max_quantity ? "au plus " + value(t.max_quantity) : "non quantifié"}
+        <small>${esc(t.note)}. Source : ${esc(t.source)}</small></div></div>`).join("")}
+      <p class="note">Ce n'est pas l'inventaire officiel (IHM) du navire : c'est une estimation selon son année et son poids lège.</p></div>
+    <div class="box"><h4>Matière du navire</h4><div class="tiles">
+      ${tile("Matières dangereuses (1,29 % du poids lège)", hazardous)}
+      ${Object.entries(end.figures).filter(([k]) => k !== "Matières dangereuses").map(([k, f]) => tile(k, f)).join("")}</div></div>`;
+}
+
+function tabUe(c, live, stages) {
+  const second = stages["Seconde vie"];
+  return `<div class="box"><h4>Pavillon et règles européennes</h4>
+      <p>Pavillon déclaré : <b>${esc(c.flag?.country || "non identifié")}</b>${c.flag?.mid ? ` (code ${c.flag.mid})` : ""} ·
+        ${c.flag?.eu === true ? "pays de l'Union européenne" : c.flag?.eu === false ? "hors Union européenne" : "statut inconnu"}</p>
+      <ul class="rules">${c.eu.rules.map((r) => `<li>${esc(r)}</li>`).join("")}</ul>
+      <p class="note">Sources : ${esc(c.eu.source)} ; ${esc(c.flag?.source || "")}.</p></div>
+    <div class="box"><h4>Démantèlement : les enjeux</h4><p>${esc(stages["Démantèlement"].facts.Enjeu || "")}</p>
+      <p class="note">Source : ONG Shipbreaking Platform, navires démantelés en 2025.</p></div>
+    <div class="box"><h4>Seconde vie (crédit affiché à part)</h4><div class="tiles">
+      ${Object.entries(second.figures).map(([k, f]) => tile(k, f)).join("")}</div>
+      <p class="note">Le CO₂ évitable n'est jamais déduit du bilan du navire.</p></div>`;
+}
+
+function tabArchive(c) {
+  const a = state.archive;
+  if (!a || !a.days.length) {
+    return `<div class="box"><h4>Archive</h4><p>Pas encore d'archive pour ce navire.</p>
+      <p class="note">Le collecteur enregistre toutes les 5 minutes un bilan par navire et par jour, gardé sans limite de durée.
+      Le trajet des dernières 24 h est tracé en bleu clair sur la carte.</p></div>`;
+  }
+  const t = a.totals, days = a.days, w = 360, h = 120, max = Math.max(...days.map((d) => d.co2_t || 0), 1e-9);
+  const bw = Math.min(36, (w - 20) / days.length - 4);
+  const bars = days.map((d, i) => {
+    const bh = ((d.co2_t || 0) / max) * (h - 30), x = 10 + i * (bw + 4), y = h - 18 - bh;
+    return `<rect class="bar" x="${x}" y="${y}" width="${bw}" height="${Math.max(bh, 1)}" rx="3">
+      <title>${d.day} : ${fr(d.co2_t, 2)} t de CO₂ (estimé), ${fr(d.hours_observed, 1)} h observées</title></rect>
+      <text x="${x + bw / 2}" y="${h - 4}" text-anchor="middle">${d.day.slice(8, 10)}/${d.day.slice(5, 7)}</text>`;
+  }).join("");
+  return `<div class="box"><h4>Depuis le début du suivi</h4>
+      <p class="note">Suivi du ${t.first_seen_utc.slice(0, 10)} au ${t.last_seen_utc.slice(0, 10)} · ${t.n_days} jour(s) · ${fr(t.hours_observed, 1)} h observées</p>
+      <div class="tiles">${["CO₂ émis depuis le début du suivi", "Carburant depuis le début du suivi", "SOx depuis le début du suivi",
+        "Distance depuis le début du suivi"].map((k) => tile(k.replace(" depuis le début du suivi", ""), t[k])).join("")}</div></div>
+    <div class="box"><h4>CO₂ par jour (estimé, t)</h4><svg class="bars" width="100%" viewBox="0 0 ${w} ${h}">${bars}</svg></div>
+    <div class="box"><h4>Journal</h4><table><tr><th>Jour</th><th class="n">Heures</th><th class="n">Milles</th><th class="n">Carburant (t)</th><th class="n">CO₂ (t)</th></tr>
+      ${days.slice().reverse().map((d) => `<tr><td>${d.day}</td><td class="n">${fr(d.hours_observed, 1)}</td><td class="n">${fr(d.distance_nm, 0)}</td>
+        <td class="n">${fr(d.fuel_t, 2)}</td><td class="n">${fr(d.co2_t, 2)}</td></tr>`).join("")}</table></div>`;
+}
+
+/* --- Démarrage ----------------------------------------------------------------------------- */
+(async function start() {
+  try { state.icons = await api("/map/icons"); } catch (e) { state.apiDown = true; }
+  await loadLive();
+  await loadSlow();
+  await loadZones();
+  setTime(0);
+  const wanted = Number((location.hash.match(/navire=(\d+)/) || [])[1]);
+  const wantedZone = (location.hash.match(/zone=([\w-]+)/) || [])[1];
+  if (wanted) select(wanted, true); else if (wantedZone) selectZone(wantedZone, true); else renderOverview();
+  requestAnimationFrame(loop);
+  setInterval(() => { if (state.mode === "live") loadLive(); }, 20000);
+  setInterval(loadSlow, 60000);
+  setInterval(loadZones, 600000);
+  setInterval(() => { if (state.selected && state.mode === "live") refreshSelected(); }, 60000);
+})();
+async function refreshSelected() {
+  const mmsi = state.selected;
+  try {
+    const [card, track] = await Promise.all([api(`/ships/${mmsi}/eco`), api(`/ships/${mmsi}/track`)]);
+    if (state.selected !== mmsi) return;
+    state.card = card; state.selTrack = track.map((p) => [p.lon, p.lat]);
+    if (state.tab !== "archive") renderPanel();
+  } catch (e) { /* on réessaie à la minute suivante */ }
+}
+</script>
+</body>
+</html>

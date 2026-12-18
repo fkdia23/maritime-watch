@@ -1,0 +1,19 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Base locale : elle se remplit en direct, elle n'est pas versionnée
+data/
+
+# Secrets (le prototype n'en a pas besoin, mais par précaution)
+.env
+.env.*
+!.env.example
+
+# Éditeurs et système
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

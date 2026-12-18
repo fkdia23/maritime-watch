@@ -1,0 +1,10 @@
+# Prototype Maritime Watch : API FastAPI + interface Streamlit + base SQLite (fichier local)
+fastapi
+uvicorn
+requests
+pandas
+streamlit
+pillow
+# Tests
+pytest
+httpx2          # client HTTP du TestClient de FastAPI

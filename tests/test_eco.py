@@ -1,0 +1,87 @@
+from datetime import datetime, timedelta
+
+import pandas as pd
+import pytest
+
+from maritime_watch.eco import fleet_eco, fuel_rate_t_per_h, intervals, phase, profile
+
+T0 = datetime(2026, 12, 18, 6, 0)
+TANKER = profile("petrolier", 274, 48)  # 23 674 kW, 14 nœuds, auxiliaires 1 447 kW
+
+
+def track(mmsi, points):
+    """points : (minutes après T0, lat, lon, vitesse)."""
+    return pd.DataFrame([{"mmsi": mmsi, "ts_utc": T0 + timedelta(minutes=m), "lat": la, "lon": lo, "sog_kn": s,
+                          "cog_deg": None, "nav_status": 0} for m, la, lo, s in points])
+
+
+def vessels(*rows):
+    return pd.DataFrame([{"mmsi": m, "imo": None, "name": n, "ship_type": t, "length_m": l, "width_m": w}
+                         for m, n, t, l, w in rows])
+
+
+def test_phases_follow_the_speed_thresholds() -> None:
+    assert [phase(v) for v in (12, 5.1, 5, 1, 0.9, None)] == ["transit", "transit", "manœuvre", "manœuvre",
+                                                              "arrêt", "inconnue"]
+
+
+def test_fuel_is_cubic_in_speed_and_auxiliaries_run_when_stopped() -> None:
+    assert TANKER["p_max_kw"] == pytest.approx(1.8 * 274 * 48)
+    aux = TANKER["aux_kw"]
+    assert aux == pytest.approx(0.11 * 274 * 48)  # les auxiliaires grandissent avec le navire
+    full = (TANKER["p_max_kw"] * 190 + aux * 220) / 1e6
+    assert fuel_rate_t_per_h(TANKER, 14) == pytest.approx(full)
+    assert fuel_rate_t_per_h(TANKER, 20) == pytest.approx(full)  # plafonné à la puissance maximale
+    assert fuel_rate_t_per_h(TANKER, 7) == pytest.approx((TANKER["p_max_kw"] / 8 * 190 + aux * 220) / 1e6)
+    assert fuel_rate_t_per_h(TANKER, 0.3) == pytest.approx(aux * 220 / 1e6)
+    small_ferry = profile("passagers", 34, 8)  # navette de port : environ 100 kW, pas 2 500
+    assert small_ferry["aux_kw"] == pytest.approx(0.35 * 34 * 8)
+    assert profile("cargo", None, 20) is None
+
+
+def test_gaps_longer_than_30_minutes_are_not_counted() -> None:
+    df = intervals(track(1, [(0, 60.0, 24.0, 10), (10, 60.0, 24.1, 10), (60, 60.0, 24.2, 10)]))
+    assert df["dt_h"].round(3).tolist() == [round(10 / 60, 3), 0.0, 0.0]
+    assert df["dist_nm"].iloc[0] == pytest.approx(3.0, abs=0.1)  # 0,1° de longitude à 60° N ≈ 3 milles
+
+
+def test_fleet_balance_for_one_hour_at_design_speed() -> None:
+    minutes = range(0, 61, 10)
+    positions = pd.concat([
+        track(1, [(m, 60.0, 24.0 + m / 200, 14) for m in minutes]),   # pétrolier en transit
+        track(2, [(m, 60.5, 25.0, 0.2) for m in minutes]),            # yacht au mouillage
+        track(3, [(m, 60.8, 26.0, 15) for m in minutes]),             # navire militaire
+    ])
+    fleet = fleet_eco(positions, vessels((1, "TANKER", 80, 274, 48), (2, "MON YACHT", 37, 15, 4),
+                                         (3, "WARSHIP", 35, 100, 12))).set_index("mmsi")
+    assert 3 not in fleet.index                       # militaires exclus par principe
+    assert pd.isna(fleet.loc[2, "name"])               # plaisance : pas de nom
+    tanker = fleet.loc[1]
+    fuel = fuel_rate_t_per_h(TANKER, 14) * 1.0
+    assert tanker["hours_observed"] == pytest.approx(1.0)
+    assert tanker["fuel_t"] == pytest.approx(fuel)
+    assert tanker["co2_t"] == pytest.approx(fuel * 3.206)
+    assert tanker["sox_kg"] == pytest.approx(fuel * 0.001 * 2 * 1000)
+    assert fleet.loc[2, "stop_share"] == 1.0
+
+
+def test_daily_eco_splits_by_utc_day_and_the_archive_never_shrinks(tmp_path) -> None:
+    from maritime_watch import store
+    from maritime_watch.eco import daily_eco
+    # 23:30 -> 00:30 : une heure à cheval sur deux jours
+    start = datetime(2026, 12, 17, 23, 30)
+    positions = pd.DataFrame([{"mmsi": 1, "ts_utc": start + timedelta(minutes=10 * k), "lat": 60.0,
+                               "lon": 24.0 + k / 100, "sog_kn": 14.0, "cog_deg": 90.0} for k in range(7)])
+    vessels = pd.DataFrame([{"mmsi": 1, "ship_type": 70, "length_m": 150.0, "width_m": 25.0}])
+    daily = daily_eco(positions, vessels)
+    assert list(daily["day"]) == ["2026-12-17", "2026-12-18"]
+    assert daily["hours_observed"].sum() == pytest.approx(1.0)
+    assert (daily["co2_t"] > 0).all()
+
+    db = tmp_path / "a.sqlite"
+    store.init_db(db)
+    store.save_daily(daily, db)
+    # Plus tard, les positions de la veille ont été purgées : le bilan plus court n'écrase pas le complet
+    store.save_daily(daily_eco(positions.iloc[3:], vessels), db)
+    archive = store.load_archive(1, db)
+    assert archive.loc[archive["day"] == "2026-12-17", "hours_observed"].iloc[0] == pytest.approx(0.5)
