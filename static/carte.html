@@ -632,7 +632,8 @@ function loop(t) {
 // Tant que la collecte a moins de 24 h, les totaux couvrent moins : on dit depuis quand
 function windowText() {
   const start = state.summary?.window_start_utc;
-  return start && Date.now() - Date.parse(start + "Z") < 23 * 3600e3 ? `depuis ${hhmm(start)} UTC` : "sur 24 h";
+  if (!start) return "depuis le début de la collecte";  // pas encore un quart d'heure complet
+  return Date.now() - Date.parse(start + "Z") < 23 * 3600e3 ? `depuis ${hhmm(start)} UTC` : "sur 24 h";
 }
 function renderHeader() {
   const live = $("live"), ships = state.ships;
