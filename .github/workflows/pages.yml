@@ -1,0 +1,79 @@
+# Version en ligne de la carte, sur GitHub Pages.
+# Pages ne sert que des fichiers : toutes les 10 minutes, ce workflow fait un tour de collecte, recalcule
+# bilans, fiches, archives et zones avec le code Python du projet (build_site.py), puis publie le site.
+# Dans le navigateur, la carte prend les positions en direct chez Digitraffic.
+name: Site en ligne (GitHub Pages)
+
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "3-59/10 * * * *"   # toutes les 10 minutes, décalé des heures pleines (moins d'attente)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+  actions: write   # pour supprimer les anciennes sauvegardes de la base
+
+concurrency:
+  group: pages
+  cancel-in-progress: false   # un passage en cours va jusqu'au bout : la base reste cohérente
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+          cache: pip
+
+      # Seulement ce qu'il faut pour construire le site (pas Streamlit)
+      - run: pip install fastapi requests pandas pillow
+
+      # La base SQLite est gardée d'un passage à l'autre dans le cache d'Actions : on reprend la plus récente
+      - name: Reprendre la base
+        uses: actions/cache/restore@v6
+        with:
+          path: data
+          key: mw-db-${{ github.run_id }}
+          restore-keys: mw-db-
+
+      - name: Collecter et construire le site
+        run: python build_site.py _site --collect
+
+      - name: Sauvegarder la base
+        if: always() && hashFiles('data/maritime_watch.sqlite') != ''
+        uses: actions/cache/save@v6
+        with:
+          path: data
+          key: mw-db-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Ne garder que les 3 dernières sauvegardes
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh cache list --repo "$GITHUB_REPOSITORY" --key mw-db- --sort created_at --order desc --limit 100 \
+            --json id --jq '.[3:][].id' | xargs -r -n1 gh cache delete --repo "$GITHUB_REPOSITORY"
+
+      - uses: actions/configure-pages@v6
+
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5

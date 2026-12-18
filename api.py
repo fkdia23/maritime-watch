@@ -291,8 +291,9 @@ def eco_summary() -> dict:
     return {
         "now_utc": data["now"].isoformat(),
         "collecting_since_utc": collector.STATUS["started_utc"],
-        # début des données de la fenêtre : tant qu'il y a moins de 24 h de collecte, les totaux couvrent moins
-        "window_start_utc": data["positions"]["ts_utc"].min().isoformat(),
+        # début du suivi de la flotte (premier quart d'heure où elle est suivie) : avant 24 h de collecte,
+        # les totaux couvrent moins de 24 h, et la carte le dit
+        "window_start_utc": eco_timeline()["since_utc"],
         "hours_observed_total": round(float(hours), 1),
         "n_ships": int(len(fleet)), "n_estimable": int(len(est)),
         "n_without_dimensions": int((~fleet["estimable"]).sum()),

@@ -2,6 +2,8 @@
 
 **Suivre l'empreinte environnementale d'un navire, de sa construction jusqu'à son démantèlement.**
 
+🌐 **Démo en ligne : [fkdia23.github.io/maritime-watch](https://fkdia23.github.io/maritime-watch/)** (la carte, en direct, sans rien installer)
+
 Maritime Watch est un prototype d'éco-responsabilité maritime. Il suit en direct les navires des eaux finlandaises et estime, pour chacun, ce qu'il coûte à l'environnement : carburant, CO₂, soufre, temps passé moteurs tournants à quai. Il établit aussi la fiche de son cycle de vie : âge, matières dangereuses probables, règles européennes de recyclage. Enfin, il montre le trafic quotidien des grands détroits du commerce mondial. Le prototype n'utilise que des données ouvertes.
 
 <p align="center">
@@ -168,7 +170,35 @@ flowchart LR
 - **Python 3.14** : FastAPI pour l'API, Streamlit pour le tableau de bord, pandas pour les calculs, Pillow pour dessiner les pictogrammes.
 - **La carte** est une seule page HTML : MapLibre GL pour le fond de carte, deck.gl pour les navires, les sillages et les zones.
 - **SQLite** garde les positions 24 h, l'archive quotidienne de chaque navire sans limite, et le trafic des zones sur 400 jours.
-- **25 tests**, sans réseau, sur une base temporaire.
+- **26 tests**, sans réseau, sur une base temporaire.
+- **La version en ligne** : GitHub Actions et GitHub Pages (voir plus bas).
+
+---
+
+## 🌐 La version en ligne (GitHub Pages)
+
+GitHub Pages ne sert que des fichiers : il ne peut faire tourner ni l'API, ni le collecteur, ni Streamlit. La version en ligne partage donc le travail en deux :
+
+```mermaid
+flowchart LR
+  subgraph GA["GitHub Actions, toutes les 10 minutes"]
+    C2["Collecte<br/>Digitraffic, Wikidata, PortWatch"] --> DB2[("SQLite<br/>gardée dans le cache")]
+    DB2 --> B["build_site.py<br/>mêmes fonctions que l'API"]
+  end
+  B -->|"fichiers JSON<br/>bilans, fiches, archives, zones"| GP["GitHub Pages"]
+  GP --> NAV["La carte, dans le navigateur"]
+  DT2["Digitraffic"] -->|"positions en direct,<br/>chaque minute"| NAV
+```
+
+- **Dans le navigateur**, les positions arrivent en direct de Digitraffic, qui autorise ces appels. La carte recalcule le CO₂ instantané de chaque navire, avec le profil et les constantes exportés par le serveur.
+- **Toutes les 10 minutes**, GitHub Actions fait un tour de collecte, puis `build_site.py` recalcule tout le reste avec le même code que l'API : bilans sur 24 h, fiches, archives, rejeu, zones. La base SQLite est gardée d'un passage à l'autre dans le cache d'Actions.
+- **Ce qui change par rapport au local** :
+  - la base reçoit une position toutes les 10 minutes au lieu de chaque minute, donc les sillages et le rejeu sont moins fins ;
+  - GitHub peut retarder les tâches planifiées. Un trou de plus de 30 minutes n'est pas compté, et les heures observées le montrent ;
+  - le tableau de bord Streamlit n'existe qu'en local.
+- **GitHub suspend les tâches planifiées après 60 jours sans activité** sur le dépôt. La carte reste alors en direct, mais les bilans ne sont plus recalculés : il suffit d'un commit, ou de relancer le workflow à la main, pour repartir.
+
+Pour construire le site en local : `.\.venv\Scripts\python build_site.py _site --collect`, puis `python -m http.server -d _site 8090` et http://localhost:8090.
 
 ---
 
@@ -234,7 +264,7 @@ Les images et vidéos de ce README sont des captures du prototype, faites le 18 
 - **Le direct ne couvre que les eaux finlandaises.** Ailleurs, il faudrait de l'AIS satellite, qui est payant.
 - **Les émissions sont des estimations, à ±30 %.** Elles ne sont pas encore calibrées. La propulsion des grands ferries est probablement surestimée. Le calibrage avec EU THETIS-MRV, les émissions déclarées par les navires, est la prochaine étape.
 - **Les chiffres « sur toute la vie » sont des projections.** Ils prolongent quelques heures d'observation sur des décennies : ce sont des ordres de grandeur, signalés « corrélé ».
-- **Les totaux « 24 h » couvrent les heures déjà collectées.** Au démarrage, ils ne portent que sur quelques heures.
+- **Les totaux « 24 h » couvrent les heures déjà collectées.** Tant qu'il y a moins de 24 h de collecte, la carte écrit « depuis HH:MM UTC ».
 - **Le trafic des zones stratégiques est quotidien.** Il arrive avec environ 5 jours de retard.
   - PortWatch ne suit pas les Dardanelles : le Bosphore sert d'indicateur pour les détroits turcs.
   - À Macao, les chiffres sont des escales de navires de commerce ; les ferries de passagers ne sont pas comptés.
@@ -270,7 +300,9 @@ maritime-watch/
 │                                 /ships, /ships/{mmsi}/eco, /track, /archive, /map/icons, /zones, /zones/{id},
 │                                 /references, /status, /carte
 ├── ui.py                      ← tableau de bord Streamlit (4 onglets, thème sombre)
-├── static/carte.html          ← la carte en direct (MapLibre + deck.gl)
+├── static/carte.html          ← la carte en direct (MapLibre + deck.gl), en local comme en ligne
+├── build_site.py              ← construit la version en ligne (fichiers JSON + carte)
+├── .github/workflows/pages.yml ← collecte et publication sur GitHub Pages, toutes les 10 minutes
 ├── maritime_watch/
 │   ├── references.py          ← tous les coefficients, leurs sources, les catégories de navires
 │   ├── sources.py             ← Digitraffic (positions, fiches) et Wikidata (année, chantier)
@@ -283,5 +315,5 @@ maritime-watch/
 │   ├── flags.py               ← pavillon lu dans le MMSI, règles européennes
 │   └── icons.py               ← pictogrammes des catégories (dessinés avec Pillow)
 ├── docs/media/                ← captures et mini-vidéos de ce README
-└── tests/                     ← 25 tests, sans réseau
+└── tests/                     ← 26 tests, sans réseau
 ```

@@ -17,3 +17,6 @@ data/
 .idea/
 .DS_Store
 Thumbs.db
+
+# Site construit par build_site.py (publié par GitHub Actions, pas versionné)
+_site/
