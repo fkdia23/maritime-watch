@@ -1,0 +1,7 @@
+methode,n,erreur_abs_mediane,biais_median,part_30,ic95_erreur_bas,ic95_erreur_haut,ic95_part30_bas,ic95_part30_haut
+modele_brut,173,0.254,0.182,0.590,0.208,0.295,0.514,0.665
+facteur_par_type_mrv,173,0.201,-0.007,0.720,0.167,0.221,0.665,0.798
+facteur_par_categorie_ais,173,0.206,0.006,0.663,0.165,0.237,0.595,0.734
+facteur_global,173,0.223,0.000,0.584,0.190,0.278,0.509,0.659
+naif_mediane_du_type,173,0.213,-0.004,0.673,0.183,0.247,0.601,0.746
+regression_log,173,0.140,-0.006,0.837,0.112,0.160,0.775,0.884
