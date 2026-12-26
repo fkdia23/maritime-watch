@@ -25,6 +25,7 @@ h2 { margin: 0 0 10px; font-size: 13px; letter-spacing: .07em; text-transform: u
 .tile span, .tile small { display: block; color: var(--muted); font-size: 12px; }
 .tile b { font-size: 22px; font-variant-numeric: tabular-nums; }
 .scroll { overflow-x: auto; }
+.swipe { display: none; }
 table { width: 100%; border-collapse: collapse; font-size: 13.5px; font-variant-numeric: tabular-nums; }
 th { text-align: left; color: var(--muted); font-weight: 600; padding: 6px 8px; border-bottom: 1px solid var(--border); vertical-align: bottom; }
 td { padding: 6px 8px; border-bottom: 1px solid #1c2a3e; }
@@ -33,7 +34,8 @@ td.n { white-space: nowrap; }
 tr.used td { background: var(--card-2); }
 .warn { border-left: 3px solid var(--warning); }
 li { margin: 5px 0; }
-@media (max-width: 700px) { .tiles { grid-template-columns: 1fr 1fr; } main { padding: 18px 12px 36px; } h1 { font-size: 21px; } }
+@media (max-width: 700px) { .tiles { grid-template-columns: 1fr 1fr; } main { padding: 18px 12px 36px; } h1 { font-size: 21px; }
+  table { min-width: 560px; } .swipe { display: block; } }
 </style>
 </head>
 <body>
@@ -55,6 +57,8 @@ li { margin: 5px 0; }
       ou en manœuvre, du SOx, ni des navires offshore : aucun n'a pu être comparé.</p>
     <p>L'application affichait avant « ±30 % » pour toutes ses estimations. C'était une hypothèse, et la mesure la
       contredit : elle a été retirée.</p></div>
+
+  <p class="note swipe">Sur petit écran, faites glisser les tableaux pour voir toutes les colonnes.</p>
 
   <div class="box"><h2>Par catégorie de navire dans l'application (type AIS)</h2>
     <div class="scroll"><table>

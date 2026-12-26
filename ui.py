@@ -33,7 +33,7 @@ def fr(x, digits: int = 1) -> str:
 
 
 def digits_for(v: float) -> int:
-    return 0 if abs(v) >= 100 else 1 if abs(v) >= 1 else 3
+    return 0 if v == 0 or abs(v) >= 100 else 1 if abs(v) >= 1 else 3
 
 
 def value_text(fig: dict | None) -> str:

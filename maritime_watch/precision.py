@@ -16,7 +16,7 @@ NOT_MEASURED = "Rien n'est mesuré à quai, en manœuvre, ni pour le SOx."
 
 
 def pct(x: float) -> str:
-    return f"{100 * x:.0f} %"
+    return f"{100 * x:.0f}\u00a0%"  # espace insécable
 
 
 def precision(category: str | None = None) -> dict:

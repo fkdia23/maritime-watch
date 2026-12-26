@@ -20,7 +20,8 @@ METHODS = {
 
 
 def signed(x: float) -> str:
-    return f"{100 * x:+.0f} %".replace("-", "−")
+    n = round(100 * x)
+    return (f"{n:+d}" if n else "0").replace("-", "−") + "\u00a0%"
 
 
 def between(low: float, high: float, fmt=pct) -> str:
