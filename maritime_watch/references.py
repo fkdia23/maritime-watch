@@ -32,6 +32,9 @@ SOURCES = {
 TRANSIT_KN = 5.0          # au-dessus : transit
 STOP_KN = 1.0             # en dessous : à l'arrêt (les auxiliaires tournent encore, c'est compté)
 MAX_GAP_H = 0.5           # plus de 30 min sans signal : rien n'est compté sur l'intervalle
+JUMP_SPEED_FACTOR = 1.5   # saut GPS : distance > 1,5 × vitesse déclarée × durée + 0,5 mille...
+JUMP_MARGIN_NM = 0.5
+JUMP_MAX_KN = 40          # ... ou vitesse déclarée impossible (> 40 nœuds)
 SFOC_MAIN_G_KWH = 190     # consommation spécifique du moteur principal
 SFOC_AUX_G_KWH = 220      # consommation spécifique des auxiliaires
 CO2_PER_T_FUEL = 3.206    # diesel marin : le carburant attendu en zone de contrôle des émissions
@@ -146,6 +149,8 @@ def methodology() -> list[dict]:
         ("Phase « transit »", f"> {TRANSIT_KN:g} nœuds", "omi_ghg4"),
         ("Phase « à l'arrêt »", f"< {STOP_KN:g} nœud (auxiliaires comptés)", "omi_ghg4"),
         ("Trou de signal", f"> {MAX_GAP_H * 60:.0f} min : rien n'est compté", "hypothese"),
+        ("Saut GPS", f"distance > {_fr(JUMP_SPEED_FACTOR)} × vitesse × durée + {_fr(JUMP_MARGIN_NM)} mille, "
+                     f"ou vitesse > {JUMP_MAX_KN} nœuds : rien n'est compté", "hypothese"),
         ("Puissance de propulsion", "P = P_max × (v / v_conception)³, plafonnée à P_max", "omi_ghg4"),
         ("SFOC moteur principal", f"{SFOC_MAIN_G_KWH} g/kWh", "omi_ghg4"),
         ("SFOC auxiliaires", f"{SFOC_AUX_G_KWH} g/kWh", "omi_ghg4"),

@@ -5,14 +5,14 @@ Entre deux positions successives d'un navire, on suppose la vitesse de la premi�
     puissance de propulsion = P_max × (v / v_conception)³   (0 sous 1 nœud)
     carburant = (P_propulsion × SFOC + P_auxiliaires × SFOC_aux) × durée
     CO2 = carburant × 3,206          SOx = carburant × 0,10 % × 2
-Un intervalle de plus de 30 min (trou de signal) n'est pas compté.
+Un intervalle de plus de 30 min (trou de signal) ou un saut GPS n'est pas compté.
 """
 import numpy as np
 import pandas as pd
 
-from maritime_watch.references import (CATEGORY_LABELS, CO2_PER_T_FUEL, MAX_GAP_H, PROFILES, SFOC_AUX_G_KWH,
-                                       SFOC_MAIN_G_KWH, SOX_PER_T_SULPHUR, STOP_KN, SULPHUR_SHARE, TRANSIT_KN,
-                                       category)
+from maritime_watch.references import (CATEGORY_LABELS, CO2_PER_T_FUEL, JUMP_MARGIN_NM, JUMP_MAX_KN, JUMP_SPEED_FACTOR,
+                                       MAX_GAP_H, PROFILES, SFOC_AUX_G_KWH, SFOC_MAIN_G_KWH, SOX_PER_T_SULPHUR,
+                                       STOP_KN, SULPHUR_SHARE, TRANSIT_KN, category)
 
 PHASES = ("transit", "manœuvre", "arrêt", "inconnue")
 
@@ -51,7 +51,14 @@ def haversine_nm(lat1, lon1, lat2, lon2):
     return 2 * 3440.065 * np.arcsin(np.sqrt(a))  # rayon de la Terre en milles nautiques
 
 
-def intervals(positions: pd.DataFrame) -> pd.DataFrame:
+def gps_jump(df: pd.DataFrame) -> pd.Series:
+    """Vrai si la distance entre deux points est incompatible avec la vitesse déclarée par le navire.
+    Vitesse inconnue : on accepte jusqu'à la vitesse maximale. La validation MRV utilise cette même fonction."""
+    limit_nm = JUMP_SPEED_FACTOR * df["sog_kn"].fillna(JUMP_MAX_KN) * df["dt_h"] + JUMP_MARGIN_NM
+    return (df["dist_nm"] > limit_nm) | (df["sog_kn"] > JUMP_MAX_KN)
+
+
+def intervals(positions: pd.DataFrame, drop_jumps: bool = True) -> pd.DataFrame:
     """Chaque position + la durée et la distance jusqu'à la suivante du même navire."""
     df = positions.sort_values(["mmsi", "ts_utc"]).reset_index(drop=True)
     nxt = df.groupby("mmsi")[["ts_utc", "lat", "lon"]].shift(-1)
@@ -59,6 +66,8 @@ def intervals(positions: pd.DataFrame) -> pd.DataFrame:
     df.loc[df["dt_h"] > MAX_GAP_H, "dt_h"] = 0.0      # trou de signal : rien n'est compté
     df["dt_h"] = df["dt_h"].fillna(0.0)                 # dernière position : pas d'intervalle après
     df["dist_nm"] = np.where(df["dt_h"] > 0, haversine_nm(df["lat"], df["lon"], nxt["lat"], nxt["lon"]), 0.0)
+    if drop_jumps:                                      # position fausse : rien n'est compté non plus
+        df.loc[gps_jump(df), ["dt_h", "dist_nm"]] = 0.0
     df["phase"] = df["sog_kn"].map(phase)
     return df
 

@@ -3,7 +3,7 @@ from datetime import datetime, timedelta
 import pandas as pd
 import pytest
 
-from maritime_watch.eco import fleet_eco, fuel_rate_t_per_h, intervals, phase, profile
+from maritime_watch.eco import daily_eco, fleet_eco, fuel_rate_t_per_h, gps_jump, intervals, phase, profile
 
 T0 = datetime(2026, 12, 18, 6, 0)
 TANKER = profile("petrolier", 274, 48)  # 23 674 kW, 14 nœuds, auxiliaires 1 447 kW
@@ -40,9 +40,41 @@ def test_fuel_is_cubic_in_speed_and_auxiliaries_run_when_stopped() -> None:
 
 
 def test_gaps_longer_than_30_minutes_are_not_counted() -> None:
-    df = intervals(track(1, [(0, 60.0, 24.0, 10), (10, 60.0, 24.1, 10), (60, 60.0, 24.2, 10)]))
+    df = intervals(track(1, [(0, 60.0, 24.0, 18), (10, 60.0, 24.1, 18), (60, 60.0, 24.2, 18)]))
     assert df["dt_h"].round(3).tolist() == [round(10 / 60, 3), 0.0, 0.0]
     assert df["dist_nm"].iloc[0] == pytest.approx(3.0, abs=0.1)  # 0,1° de longitude à 60° N ≈ 3 milles
+
+
+def test_gps_jump_is_not_counted() -> None:
+    # 12 nœuds pendant 10 min = 2 milles. Le 3e point est 60 milles plus au nord : l'aller et le retour sont écartés
+    normal = [(0, 60.0, 24.0, 12), (10, 60.0 + 2 / 60, 24.0, 12)]
+    df = intervals(track(1, [*normal, (20, 61.0, 24.0, 12), (30, 60.1, 24.0, 12), (40, 60.1 + 2 / 60, 24.0, 12)]))
+    assert df["dt_h"].tolist() == pytest.approx([1 / 6, 0, 0, 1 / 6, 0])
+    assert df["dist_nm"].iloc[[0, 3]].tolist() == pytest.approx([2, 2], abs=0.01)
+    raw = intervals(track(1, [*normal, (20, 61.0, 24.0, 12)]), drop_jumps=False)
+    assert raw["dist_nm"].iloc[1] > 50  # la validation MRV compte les sauts à partir des intervalles bruts
+
+
+def test_gps_jump_rule_on_moving_stopped_and_unknown_speed() -> None:
+    df = pd.DataFrame({"sog_kn": [12.0, 0.0, 0.0, 90.0, None, None], "dt_h": [0.1] * 6,
+                       "dist_nm": [1.2, 0.01, 5.0, 9.0, 3.0, 30.0]})
+    # en route, à quai (le GPS bouge de quelques mètres), à quai avec saut, vitesse impossible, vitesse inconnue × 2
+    assert gps_jump(df).tolist() == [False, False, True, True, False, True]
+
+
+def test_ship_without_jump_keeps_exactly_the_same_balance() -> None:
+    clean = track(1, [(m, 60.0 + m / 300, 24.0, 12) for m in range(0, 61, 10)])
+    jumping = track(2, [(0, 60.0, 24.0, 12), (10, 62.0, 24.0, 12), (20, 62.03, 24.0, 12)])
+    pd.testing.assert_frame_equal(intervals(clean), intervals(clean, drop_jumps=False))
+    fiches = vessels((1, "A", 70, 100, 20), (2, "B", 70, 100, 20))
+    alone, both = fleet_eco(clean, fiches), fleet_eco(pd.concat([clean, jumping]), fiches)
+    pd.testing.assert_frame_equal(alone, both[both["mmsi"] == 1])
+
+
+def test_empty_positions() -> None:
+    empty = track(1, [(0, 60.0, 24.0, 12)]).iloc[:0]
+    assert intervals(empty).empty and fleet_eco(empty, vessels((1, "A", 70, 100, 20))).empty
+    assert daily_eco(empty, vessels((1, "A", 70, 100, 20))).empty
 
 
 def test_fleet_balance_for_one_hour_at_design_speed() -> None:
@@ -67,7 +99,6 @@ def test_fleet_balance_for_one_hour_at_design_speed() -> None:
 
 def test_daily_eco_splits_by_utc_day_and_the_archive_never_shrinks(tmp_path) -> None:
     from maritime_watch import store
-    from maritime_watch.eco import daily_eco
     # 23:30 -> 00:30 : une heure à cheval sur deux jours
     start = datetime(2026, 12, 17, 23, 30)
     positions = pd.DataFrame([{"mmsi": 1, "ts_utc": start + timedelta(minutes=10 * k), "lat": 60.0,

@@ -59,7 +59,7 @@ d = apparies[apparies["milles_transit"] >= MIN_MILLES].reset_index(drop=True)
 journal["entonnoir"] = {"navires_avec_positions": int(pos["mmsi"].nunique()), "fiches_avec_imo": int(nav["imo"].notna().sum()),
     "transit_predit_avec_imo": len(pred), "imo_en_double_ais": int(doublons.sum()),
     "transit_au_moins_10_milles": int((pred["milles_transit"] >= MIN_MILLES).sum()), "apparies_mrv": len(apparies), "retenus": len(d)}
-it = M.intervals(pos); it = it[(it["sog_kn"] > M.TRANSIT_KN) & (it["dt_h"] > 0)]; saut = M.saut_gps(it)
+it = M.intervals(pos, drop_jumps=False); it = it[(it["sog_kn"] > M.TRANSIT_KN) & (it["dt_h"] > 0)]; saut = M.saut_gps(it)
 journal["sauts_gps"] = {"intervalles_transit": len(it), "ecartes": int(saut.sum()), "navires_touches": int(it.loc[saut, "mmsi"].nunique()),
     "milles_avant": it["dist_nm"].sum(), "milles_apres": it.loc[~saut, "dist_nm"].sum()}
 b = M.predire_transit(pos, nav, filtrer=False).merge(ref, on="imo"); b = b[b["milles_transit"] >= MIN_MILLES]

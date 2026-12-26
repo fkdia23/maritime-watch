@@ -9,7 +9,7 @@ import pandas as pd
 
 ICI = Path(__file__).resolve().parent
 sys.path.insert(0, str(ICI.parent))
-from maritime_watch.eco import intervals, fuel_rate_t_per_h, profile          # noqa: E402  (le modèle, inchangé)
+from maritime_watch.eco import fuel_rate_t_per_h, gps_jump as saut_gps, intervals, profile  # noqa: E402  (ceux de l'appli)
 from maritime_watch.references import CO2_PER_T_FUEL, TRANSIT_KN, category    # noqa: E402
 
 BASE = ICI.parent / "data" / "maritime_watch.sqlite"
@@ -61,18 +61,10 @@ def kg_par_mille(prof: dict, v_kn: float) -> float:
     return fuel_rate_t_per_h(prof, v_kn) * CO2_PER_T_FUEL * 1000 / v_kn
 
 
-def saut_gps(it: pd.DataFrame) -> pd.Series:
-    """Vrai si la distance entre deux points est incompatible avec la vitesse déclarée par le navire.
-    Règle physique : plus de 1,5 x la vitesse + 1/2 mille, ou une vitesse impossible (> 40 nœuds)."""
-    return (it["dist_nm"] > 1.5 * it["sog_kn"] * it["dt_h"] + 0.5) | (it["sog_kn"] > 40)
-
-
 def predire_transit(pos: pd.DataFrame, nav: pd.DataFrame, filtrer: bool = True) -> pd.DataFrame:
     """Par navire : kg de CO2 par mille sur les seuls intervalles de transit (> 5 nœuds)."""
-    it = intervals(pos)
+    it = intervals(pos, drop_jumps=filtrer)
     it = it[(it["sog_kn"] > TRANSIT_KN) & (it["dt_h"] > 0)]
-    if filtrer:
-        it = it[~saut_gps(it)]
     fiches = nav.set_index("mmsi")
     lignes = []
     for mmsi, g in it.groupby("mmsi"):
