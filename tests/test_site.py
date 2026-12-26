@@ -34,6 +34,10 @@ def test_export_writes_what_the_map_needs(tmp_path, monkeypatch) -> None:
     assert "window.MW_STATIC = true" in (out / "index.html").read_text(encoding="utf-8")
     assert (out / ".nojekyll").exists() and meta["n_ships"] == 1 and meta["n_cards"] == 1
 
+    validation = (out / "validation.html").read_text(encoding="utf-8")
+    assert 'href="./"' in validation and "{{" not in validation
+    assert '"validation.html"' in (out / "index.html").read_text(encoding="utf-8")
+
     live = read("live.json")["ships"]
     assert [s["mmsi"] for s in live] == [999000001]  # pas de militaire, en ligne non plus
     # Le navigateur recalcule le CO₂ instantané avec le profil et les constantes exportés : même résultat

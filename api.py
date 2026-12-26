@@ -17,9 +17,9 @@ from pathlib import Path
 
 import pandas as pd
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 
-from maritime_watch import collector, icons, store, zones
+from maritime_watch import collector, icons, store, validation_page, zones
 from maritime_watch.eco import category_medians, fleet_eco, phase, with_fuel
 from maritime_watch.flags import eu_rules, flag
 from maritime_watch.lifecycle import ship_card
@@ -212,6 +212,12 @@ def map_icons() -> dict:
 def carte() -> FileResponse:
     """La carte en direct (page web autonome, aussi affichée dans l'onglet Streamlit)."""
     return FileResponse(PAGE, media_type="text/html")
+
+
+@app.get("/validation", include_in_schema=False)
+def validation() -> HTMLResponse:
+    """Précision du CO₂ en transit, mesurée contre EU THETIS-MRV."""
+    return HTMLResponse(validation_page.render("/carte"))
 
 
 @app.get("/ships/tracks")

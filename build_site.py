@@ -5,7 +5,7 @@ GitHub Pages ne sert que des fichiers. Ce script fait donc le travail du serveur
 1. avec --collect, il fait un tour de collecte (fiches, positions, archive, zones), comme le collecteur ;
 2. il enregistre en JSON ce que la carte demande à l'API, en appelant les fonctions de api.py :
    les chiffres en ligne sont ainsi calculés exactement comme en local ;
-3. il copie la carte en index.html, en mode « statique ».
+3. il copie la carte en index.html, en mode « statique », et écrit la page validation.html.
 
 Dans le navigateur, la carte lit ces fichiers et prend les positions en direct chez Digitraffic.
 GitHub Actions lance ce script toutes les 10 minutes (.github/workflows/pages.yml) ; la base est gardée
@@ -25,7 +25,7 @@ from fastapi import HTTPException
 from fastapi.encoders import jsonable_encoder
 
 import api
-from maritime_watch import collector, store, zones
+from maritime_watch import collector, store, validation_page, zones
 from maritime_watch.eco import with_fuel
 from maritime_watch.references import (CO2_PER_T_FUEL, SFOC_AUX_G_KWH, SFOC_MAIN_G_KWH, STOP_KN, TRANSIT_KN)
 
@@ -89,7 +89,7 @@ def compact_positions(positions: pd.DataFrame, keep: set[int]) -> dict:
 
 
 def export(db: Path, out: Path, errors: list[str] | None = None) -> dict:
-    """Écrit le site dans `out` : index.html (la carte) et data/*.json (les réponses de l'API)."""
+    """Écrit le site dans `out` : index.html (la carte), validation.html et data/*.json (les réponses de l'API)."""
     api.DB = db
     api.CACHE_S = 3600  # un seul calcul pour tout l'export
     api._cache.update(at=0.0, data=None)
@@ -134,6 +134,7 @@ def export(db: Path, out: Path, errors: list[str] | None = None) -> dict:
     assert page.count("</head>") == 1
     (out / "index.html").write_text(page.replace("</head>", "<script>window.MW_STATIC = true;</script>\n</head>"),
                                     encoding="utf-8")
+    (out / "validation.html").write_text(validation_page.render("./"), encoding="utf-8")
     (out / ".nojekyll").write_text("", encoding="utf-8")  # pas de traitement Jekyll : les fichiers tels quels
     return meta
 

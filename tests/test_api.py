@@ -124,6 +124,14 @@ def test_replay_timeline_icons_and_map_page(client) -> None:
     assert page.status_code == 200 and "Maritime Watch" in page.text
 
 
+def test_validation_page_shows_the_result_files(client) -> None:
+    from maritime_watch.precision import MEASURED, pct
+    page = client.get("/validation")
+    assert page.status_code == 200 and "{{" not in page.text and 'href="/carte"' in page.text
+    assert f"<b>{MEASURED['global']['n']}</b>" in page.text and pct(MEASURED["global"]["erreur_abs_mediane"]) in page.text
+    assert "ce n'est pas le modèle de" in page.text  # la régression est évaluée, pas utilisée
+
+
 def test_card_says_which_eu_rules_apply(client) -> None:
     card = client.get("/ships/999000001/eco").json()
     assert card["flag"]["country"] is None  # MMSI de test (999…) : pas un code pays

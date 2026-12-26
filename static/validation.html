@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Maritime Watch · validation du CO₂</title>
+<!-- Les mots entre doubles accolades sont remplis par maritime_watch/validation_page.py avec les fichiers de validation_mrv/resultats -->
+<style>
+:root { --bg: #0b121c; --surface: #0e1621; --card: #142030; --card-2: #1a283b; --border: #22324a;
+  --text: #e6edf5; --muted: #8fa1b8; --accent: #38bdf8; --warning: #fbb315; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); font: 15px/1.55 "Inter", "Segoe UI", Roboto, system-ui, sans-serif; }
+a { color: var(--accent); }
+header { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 20px;
+  background: var(--surface); border-bottom: 1px solid var(--border); }
+header b { letter-spacing: .07em; }
+main { max-width: 980px; margin: 0 auto; padding: 24px 20px 48px; }
+h1 { margin: 0 0 10px; font-size: 25px; line-height: 1.25; }
+h2 { margin: 0 0 10px; font-size: 13px; letter-spacing: .07em; text-transform: uppercase; color: var(--muted); }
+.box { margin-top: 16px; padding: 16px 18px; border: 1px solid var(--border); border-radius: 9px; background: var(--card); }
+.box p { margin: 8px 0; }
+.note { color: var(--muted); font-size: 13px; }
+.tiles { display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin-top: 16px; }
+.tile { padding: 11px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--card-2); }
+.tile span, .tile small { display: block; color: var(--muted); font-size: 12px; }
+.tile b { font-size: 22px; font-variant-numeric: tabular-nums; }
+.scroll { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; font-size: 13.5px; font-variant-numeric: tabular-nums; }
+th { text-align: left; color: var(--muted); font-weight: 600; padding: 6px 8px; border-bottom: 1px solid var(--border); vertical-align: bottom; }
+td { padding: 6px 8px; border-bottom: 1px solid #1c2a3e; }
+td.n, th.n { text-align: right; }
+td.n { white-space: nowrap; }
+tr.used td { background: var(--card-2); }
+.warn { border-left: 3px solid var(--warning); }
+li { margin: 5px 0; }
+@media (max-width: 700px) { .tiles { grid-template-columns: 1fr 1fr; } main { padding: 18px 12px 36px; } h1 { font-size: 21px; } }
+</style>
+</head>
+<body>
+<header><b>MARITIME WATCH</b><a href="{{carte}}">← Retour à la carte</a></header>
+<main>
+  <h1>Le CO₂ estimé ressemble-t-il à celui que les navires déclarent ?</h1>
+  <p>En partie. Sur {{n}} navires, l'erreur médiane est de <b>{{erreur}}</b>. Le modèle est le plus souvent trop haut,
+    surtout pour les navires à passagers : leur estimation vaut environ {{fois_passagers}} fois le CO₂ déclaré.</p>
+
+  <div class="tiles">
+    <div class="tile"><span>Navires comparés</span><b>{{n}}</b><small>AIS et déclaration rapprochés par numéro IMO</small></div>
+    <div class="tile"><span>Erreur médiane</span><b>{{erreur}}</b><small>intervalle à 95 % : {{erreur_ic}}</small></div>
+    <div class="tile"><span>Biais médian</span><b>{{biais}}</b><small>intervalle à 95 % : {{biais_ic}}</small></div>
+    <div class="tile"><span>Estimations à moins de 30 % du déclaré</span><b>{{part30}}</b><small>intervalle à 95 % : {{part30_ic}}</small></div>
+  </div>
+
+  <div class="box warn"><h2>Ce que cette mesure couvre</h2>
+    <p>Elle porte sur les <b>kilogrammes de CO₂ par mille, en transit</b> (plus de {{transit_kn}} nœuds). Elle ne dit rien du CO₂ à quai
+      ou en manœuvre, du SOx, ni des navires offshore : aucun n'a pu être comparé.</p>
+    <p>L'application affichait avant « ±30 % » pour toutes ses estimations. C'était une hypothèse, et la mesure la
+      contredit : elle a été retirée.</p></div>
+
+  <div class="box"><h2>Par catégorie de navire dans l'application (type AIS)</h2>
+    <div class="scroll"><table>
+      <tr><th>Catégorie</th><th class="n">Navires</th><th class="n">Erreur médiane [IC 95 %]</th><th class="n">Biais médian</th>
+        <th class="n">Fourchette affichée (× estimation)</th><th class="n">Navires dans la fourchette</th></tr>
+      {{lignes_categories}}</table></div>
+    <p class="note">Une erreur médiane de {{erreur}} veut dire que la moitié des navires ont une erreur plus forte : ce n'est pas une marge
+      garantie. La fourchette va du 1<sup>er</sup> au 9<sup>e</sup> décile des ratios déclaré / estimé. La dernière colonne vérifie chaque navire
+      avec une fourchette calculée sans lui. Moins de {{min_navires}} navires comparés : l'application prend la ligne « Ensemble » et le dit.</p></div>
+
+  <div class="box"><h2>Par type déclaré dans THETIS-MRV</h2>
+    <div class="scroll"><table>
+      <tr><th>Type MRV</th><th class="n">Navires</th><th class="n">Erreur médiane [IC 95 %]</th><th class="n">Biais médian</th></tr>
+      {{lignes_types}}</table></div>
+    <p class="note">Types d'au moins {{min_navires}} navires. Ce classement diffère de celui de l'AIS : un ferry roulier peut se déclarer
+      « cargo » dans l'AIS. Avec si peu de navires par type, les intervalles sont larges.</p></div>
+
+  <div class="box"><h2>Méthode</h2><ol>
+    <li><b>Estimation</b> : positions AIS du {{debut}} au {{fin}} (UTC), en Baltique. On garde les intervalles en transit et les navires
+      qui ont parcouru au moins {{min_milles}} milles.</li>
+    <li><b>Référence</b> : rapports {{annee}} publiés par l'Union européenne (version 121, du 25/12/2026). CO₂ en mer = CO₂ total − CO₂ dans les
+      ports de l'Union, divisé par la distance de l'année.</li>
+    <li><b>Sauts GPS</b> : {{sauts}} intervalles sur {{intervalles}} écartés, car la distance contredit la vitesse déclarée. L'application
+      utilise la même règle. Sans ce filtre, l'erreur médiane serait de {{erreur_brute}} ({{n_brut}} navires).</li>
+    <li><b>Intervalles à 95 %</b> : rééchantillonnage des navires (bootstrap, 4 000 tirages). Ils ne couvrent pas l'effet du jour choisi.</li>
+  </ol>
+  <p>Source : <a href="https://mrv.emsa.europa.eu/#public/emission-report" rel="noopener">EU THETIS-MRV, rapports d'émissions publics (EMSA)</a>.
+    Positions : Fintraffic / digitraffic.fi, licence CC BY 4.0. Code et résultats :
+    <a href="https://github.com/fkdia23/maritime-watch/tree/main/validation_mrv" rel="noopener">dossier validation_mrv</a>.</p></div>
+
+  <div class="box"><h2>Peut-on faire mieux ?</h2>
+    <p>Cinq autres méthodes ont été évaluées sur des navires qu'elles n'avaient pas vus (validation croisée, 5 plis, 40 tirages).</p>
+    <div class="scroll"><table>
+      <tr><th>Méthode</th><th class="n">Erreur médiane [IC 95 %]</th><th class="n">Biais médian</th><th class="n">À moins de 30 %</th></tr>
+      {{lignes_methodes}}</table></div>
+    <p>La <b>régression</b> prédit le CO₂ par mille à partir de la surface, de la vitesse et du type déclaré. Elle réduit l'erreur médiane de
+      {{gain_regression}} par rapport à la simple médiane du type. <b>Elle est évaluée ici, mais ce n'est pas le modèle de
+      l'application</b>, qui garde la méthode physique de l'OMI. Elle demande le type MRV, que l'AIS ne donne pas, et n'a été testée que sur
+      ces navires.</p></div>
+
+  <div class="box"><h2>Limites</h2><ul>
+    <li>Un seul jour de décembre, en Baltique : ni les autres saisons, ni les autres mers.</li>
+    <li>La vitesse d'un jour est comparée à la moyenne déclarée d'une année.</li>
+    <li>Surtout des navires de plus de 5 000 GT. Aucun navire offshore, remorqueur, bateau de service ou de plaisance.</li>
+    <li>Le CO₂ déclaré est la référence, mais ce n'est pas une mesure à la cheminée.</li>
+    <li>La règle contre les sauts GPS a été affinée après avoir vu des vitesses impossibles, jamais d'après l'erreur obtenue.</li>
+  </ul></div>
+</main>
+</body>
+</html>

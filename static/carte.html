@@ -239,6 +239,7 @@ ul.rules li { margin: 3px 0; }
       <div id="zones"></div>
       <p class="credit">Positions : Fintraffic / digitraffic.fi, licence CC BY 4.0. Navires de pêche filtrés à la source,
         militaires exclus, plaisance sans nom. Fond de carte © OpenStreetMap, © CARTO.</p>
+      <p class="credit"><a id="validation">Validation du CO₂ contre EU THETIS-MRV</a></p>
     </aside>
 
     <div id="map">
@@ -444,6 +445,7 @@ const value = (f) => (f ? `${fr(f.value, decimals(f))} ${f.unit === "navires" ? 
 const range = (f) => (f && f.low !== f.high ? `${fr(f.low, digits(f.value))} à ${fr(f.high, digits(f.value))}` : "");
 const uncertainty = (f) => range(f) || (f.nature === "mesuré" || f.low != null ? "&nbsp;" : "incertitude non mesurée");
 const VALIDATION = STATIC ? "validation.html" : "/validation";  // précision du CO₂, mesurée contre EU THETIS-MRV
+$("validation").href = VALIDATION;
 const hhmm = (iso) => (iso ? iso.slice(11, 16) : "—");
 const shipName = (s) => s.name || (s.category === "plaisance" ? "Plaisance (nom masqué)" : "Nom inconnu");
 const icon = (cat) => (state.icons ? state.icons.legend[cat] || state.icons.legend.autre : "");
