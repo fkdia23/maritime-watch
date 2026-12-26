@@ -99,6 +99,8 @@ def fleet_eco(positions: pd.DataFrame, vessels: pd.DataFrame) -> pd.DataFrame:
         hours = {p: g.loc[g["phase"] == p, "dt_h"].sum() for p in PHASES}
         counted_h = hours["transit"] + hours["manœuvre"] + hours["arrêt"]
         fuel = g["fuel_t"].sum(min_count=1) if prof else np.nan
+        # Part en transit : la seule où l'erreur du modèle a été mesurée (0 si le navire n'a pas navigué)
+        fuel_transit = g.loc[g["phase"] == "transit", "fuel_t"].sum() if prof and counted_h else np.nan
         now_rate = fuel_rate_t_per_h(prof, last["sog_kn"]) if prof else None
         distance = g["dist_nm"].sum(min_count=1)
         name = last["name"]
@@ -117,6 +119,7 @@ def fleet_eco(positions: pd.DataFrame, vessels: pd.DataFrame) -> pd.DataFrame:
             "estimable": prof is not None,
             "fuel_t": fuel,
             "co2_t": fuel * CO2_PER_T_FUEL,
+            "co2_transit_t": fuel_transit * CO2_PER_T_FUEL,
             "sox_kg": fuel * SULPHUR_SHARE * SOX_PER_T_SULPHUR * 1000,
             "co2_kg_per_nm": fuel * CO2_PER_T_FUEL * 1000 / distance if distance >= 5 else np.nan,
             "co2_now_t_per_h": now_rate * CO2_PER_T_FUEL if now_rate is not None else np.nan,

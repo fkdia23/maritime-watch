@@ -32,6 +32,13 @@ def test_mesures():
     assert (m["erreur_abs_mediane"], m["biais_median"], m["part_30"]) == pytest.approx((.2, .1, 2/3))
 
 
+def test_fourchette():
+    f = M.fourchette([100.] * 11, list(range(50, 161, 11)))    # ratios 0,50 à 1,60 : déciles 0,61 et 1,49
+    assert (f["ratio_bas"], f["ratio_haut"]) == pytest.approx((.61, 1.49))
+    assert f["part_couverte"] == pytest.approx(7 / 11)         # sans le navire testé, déciles 0,698 et 1,402 : 2 sortent de chaque côté
+    assert f["part_surestimee"] == pytest.approx(5 / 11)
+
+
 def test_facteur_petit_groupe_prend_le_global():
     d = pd.DataFrame({"t": ["a"] * 8 + ["b"], "kg_mille_mer": [50.] * 9, "kg_mille_modele": [100.] * 9})
     f, g = M.facteurs(d, "t")

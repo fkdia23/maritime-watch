@@ -7,9 +7,10 @@ Fiche cycle de vie d'un navire, en cinq étapes, et score éco sur 100.
     4. Démantèlement   : pas encore arrivé pour un navire en service ; enjeux selon la méthode
     5. Seconde vie     : acier récupérable et CO2 évitable (crédit affiché à part, jamais déduit)
 
-Chaque chiffre est un `figure` : valeur, fourchette, nature et source.
+Chaque chiffre est un `figure` : valeur, nature, source, et fourchette si l'erreur est mesurée.
 """
 from maritime_watch.eco import profile
+from maritime_watch.precision import precision
 from maritime_watch.references import (ASBESTOS_POSSIBLE_UNTIL, ASBESTOS_PROBABLE_BEFORE, CATEGORY_LABELS, CO2_PER_T_FUEL,
                                        COMPOSITION, HAZARDOUS_SHARE, HOURS_PER_YEAR, PCB_POSSIBLE_BEFORE,
                                        SCORE_AGE_FREE_YEARS, SCORE_AGE_MAX, SCORE_ASBESTOS,
@@ -32,7 +33,7 @@ def toxics(build_year: int | None, ldt_t: float | None) -> list[dict]:
     """Toxiques : présence corrélée à l'année ; quantité seulement quand une part publiée la borne."""
     asbestos = asbestos_presence(build_year)
     pcb = None if build_year is None else ("possible" if build_year < PCB_POSSIBLE_BEFORE else "peu probable")
-    upper = (lambda share: figure(ldt_t * share, "t", "estimé", "jain2017", spread=0) if ldt_t else None)
+    upper = (lambda share: figure(ldt_t * share, "t", "estimé", "jain2017") if ldt_t else None)
     rows = [
         {"substance": "Amiante", "presence": asbestos, "max_quantity": upper(COMPOSITION["Minéraux (dont amiante possible)"]),
          "note": "quantité bornée par la part « minéraux »", "source": "solas"},
@@ -88,6 +89,8 @@ def ship_card(vessel: dict, eco: dict | None, category_median_kg_per_nm: float |
     year = int(year) if year is not None and year == year else None
     age = today_year - year if year else None
 
+    measured = precision(cat)  # vaut pour le CO₂ en transit seulement
+    in_transit = eco is not None and eco.get("phase") == "transit"
     construction_co2 = steel * STEEL_CO2_T_PER_T if steel else None
     annual_fuel = annual_co2 = None
     if eco and eco.get("estimable") and eco.get("hours_observed", 0) >= 1:
@@ -110,6 +113,7 @@ def ship_card(vessel: dict, eco: dict | None, category_median_kg_per_nm: float |
          "figures": {
              "Carburant observé": figure(eco and eco.get("fuel_t"), "t", "estimé", "omi_ghg4"),
              "CO₂ observé": figure(eco and eco.get("co2_t"), "t CO₂", "estimé", "omi_ghg4"),
+             "dont CO₂ en transit": figure(eco and eco.get("co2_transit_t"), "t CO₂", "estimé", "omi_ghg4", measured),
              "SOx observé": figure(eco and eco.get("sox_kg"), "kg", "estimé", "omi_soufre"),
              "Carburant sur un an (si l'année ressemble aux heures observées)": figure(annual_fuel, "t", "corrélé", "omi_ghg4"),
              "CO₂ sur un an (si l'année ressemble aux heures observées)": figure(annual_co2, "t CO₂", "corrélé", "omi_ghg4"),
@@ -150,19 +154,22 @@ def ship_card(vessel: dict, eco: dict | None, category_median_kg_per_nm: float |
         "wikidata": vessel.get("qid"),
         "estimable": prof is not None,
         "stages": stages,
+        "precision": measured,
         "scores": scores,
         "score": round(sum(available) / len(available)) if available else None,  # « données insuffisantes » sinon
         # Les chiffres clés, pour le panneau de la carte
         "kpis": {
             "live": {
-                "CO₂ en ce moment": figure(eco and eco.get("co2_now_t_per_h"), "t/h", "estimé", "omi_ghg4"),
+                "CO₂ en ce moment": figure(eco and eco.get("co2_now_t_per_h"), "t/h", "estimé", "omi_ghg4",
+                                           measured if in_transit else None),
                 "CO₂ émis (24 h)": figure(eco and eco.get("co2_t"), "t", "estimé", "omi_ghg4"),
+                "dont en transit (24 h)": figure(eco and eco.get("co2_transit_t"), "t", "estimé", "omi_ghg4", measured),
                 "Carburant (24 h)": figure(eco and eco.get("fuel_t"), "t", "estimé", "omi_ghg4"),
                 "SOx (24 h)": figure(eco and eco.get("sox_kg"), "kg", "estimé", "omi_soufre"),
-                "Heures observées (24 h)": figure(eco and eco.get("hours_observed"), "h", "mesuré", "digitraffic", spread=0),
-                "Distance (24 h)": figure(eco and eco.get("distance_nm"), "milles", "mesuré", "digitraffic", spread=0),
+                "Heures observées (24 h)": figure(eco and eco.get("hours_observed"), "h", "mesuré", "digitraffic"),
+                "Distance (24 h)": figure(eco and eco.get("distance_nm"), "milles", "mesuré", "digitraffic"),
                 "Temps à l'arrêt (24 h)": figure(100 * eco["stop_share"] if eco and eco.get("stop_share") is not None
-                                                  else None, "%", "mesuré", "digitraffic", spread=0),
+                                                  else None, "%", "mesuré", "digitraffic"),
             },
             "life": {
                 "Carburant consommé sur sa vie": figure(life_fuel, "t", "corrélé", "omi_ghg4"),

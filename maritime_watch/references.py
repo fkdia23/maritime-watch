@@ -1,16 +1,12 @@
 """
 Tous les chiffres du modèle, avec leur source. La page Méthodologie les affiche tels quels.
 
-Règle de rigueur : chaque chiffre montré dit sa nature, sa fourchette et sa source.
+Règle de rigueur : chaque chiffre montré dit sa nature et sa source, et sa fourchette quand l'erreur a été mesurée.
     mesuré  : vient directement de l'AIS (position, vitesse) ;
     déclaré : publié par une source (dimensions AIS, année de mise en service sur Wikidata) ;
     estimé  : calculé avec un modèle et des coefficients publics ou des hypothèses ;
     corrélé : déduit d'une tendance (amiante selon l'année de construction), pas mesuré sur ce navire.
 """
-
-
-
-SPREAD = 0.30  # fourchette affichée autour de chaque estimation : ±30 %
 
 SOURCES = {
     "digitraffic": "Source : Fintraffic / digitraffic.fi, licence CC BY 4.0 (positions et fiches AIS, eaux finlandaises)",
@@ -124,12 +120,13 @@ def category(ship_type) -> str:
     return "autre"
 
 
-def figure(value, unit: str, nature: str, source: str, spread: float = SPREAD) -> dict | None:
-    """Un chiffre montré à l'utilisateur : valeur, fourchette, unité, nature et source."""
+def figure(value, unit: str, nature: str, source: str, measured: dict | None = None) -> dict | None:
+    """Un chiffre montré à l'utilisateur : valeur, unité, nature et source.
+    Fourchette seulement si l'erreur a été mesurée : `measured` vient alors de precision.precision()."""
     if value is None or value != value:
         return None
-    low, high = value * (1 - spread), value * (1 + spread)
-    return {"value": _round(value), "low": _round(low), "high": _round(high),
+    low, high = (_round(value * measured[k]) if measured else None for k in ("ratio_low", "ratio_high"))
+    return {"value": _round(value), "low": low, "high": high,
             "unit": unit, "nature": nature, "source": SOURCES.get(source, source)}
 
 
@@ -165,7 +162,6 @@ def methodology() -> list[dict]:
         ("CO₂ de construction", f"acier de la coque × {_fr(STEEL_CO2_T_PER_T)} t CO₂ / t", "worldsteel2025"),
         ("CO₂ évitable (seconde vie)", f"acier × ({_fr(STEEL_CO2_BLAST_FURNACE)} − {_fr(STEEL_CO2_SCRAP_EAF)}) t CO₂e / t, "
                                        "affiché à part, jamais déduit du bilan", "worldsteel2025"),
-        ("Fourchette", f"±{SPREAD * 100:.0f} % autour de chaque estimation", "hypothese"),
     ]
     for key, p in PROFILES.items():
         rows.append((f"Profil {CATEGORY_LABELS[key]}",

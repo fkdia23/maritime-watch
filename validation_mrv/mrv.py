@@ -105,6 +105,18 @@ def bootstrap(pred, vrai, n=4000, graine=0) -> dict:
             "part_30": q(np.mean(np.abs(e[t]) <= .30, axis=1))}
 
 
+def fourchette(modele, declare, part=.80) -> dict:
+    """Fourchette qui contient la part centrale (80 %) des ratios déclaré / modèle : à multiplier par l'estimation.
+    `part_couverte` est vérifiée navire par navire, avec une fourchette calculée sans lui."""
+    r = np.asarray(declare, float) / np.asarray(modele, float)
+    q = [(1 - part) / 2, (1 + part) / 2]
+    sans_lui = [np.quantile(np.delete(r, i), q) for i in range(len(r))]
+    bas, haut = np.quantile(r, q)
+    return {"ratio_bas": bas, "ratio_haut": haut,
+            "part_couverte": np.mean([b <= x <= h for x, (b, h) in zip(r, sans_lui)]),
+            "part_surestimee": np.mean(r < 1)}
+
+
 def facteurs(train: pd.DataFrame, cle: str, mini: int = 8) -> tuple[dict, float]:
     """Facteur = médiane(déclaré / modèle) du type ; facteur global si le type a moins de `mini` navires."""
     r = train["kg_mille_mer"] / train["kg_mille_modele"]

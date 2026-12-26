@@ -41,7 +41,11 @@ def value_text(fig: dict | None) -> str:
 
 
 def range_text(fig: dict | None) -> str:
-    if not fig or fig["low"] == fig["high"]:
+    if not fig:
+        return ""
+    if fig["low"] is None:
+        return "" if fig["nature"] == "mesuré" else "incertitude non mesurée"
+    if fig["low"] == fig["high"]:
         return ""
     d = digits_for(fig["value"])
     return f"{fr(fig['low'], d)} à {fr(fig['high'], d)}"
@@ -119,8 +123,8 @@ with tab_eco:
                     "sox_kg": st.column_config.NumberColumn("SOx (kg)", format="%.1f"),
                     "co2_kg_per_nm": st.column_config.NumberColumn("kg CO₂ par mille", format="%.0f"),
                 })
-            st.caption("Estimations ±30 %, à partir de la vitesse mesurée et d'un profil type par catégorie. "
-                       "Voir l'onglet Méthodologie.")
+            st.caption("Estimations à partir de la vitesse mesurée et d'un profil type par catégorie. "
+                       f"{summary['precision']} [Voir la validation]({API_PUBLIC}/validation).")
 
 # --- 2. Carte en direct ---------------------------------------------------------------------------------
 with tab_map:
@@ -216,6 +220,8 @@ with tab_ship:
                 st.write(f"{k} : {v}")
             if stage["figures"]:
                 st.dataframe(figures_table(stage["figures"]), hide_index=True, use_container_width=True)
+            if stage["stage"] == "En service":
+                st.caption(f"{card['precision']['text']} [Voir la validation]({API_PUBLIC}/validation).")
             if stage.get("toxics"):
                 tox = pd.DataFrame(stage["toxics"])
                 tox["max_quantity"] = tox["max_quantity"].map(lambda f: "au plus " + value_text(f) if f else "non quantifié")

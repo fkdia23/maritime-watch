@@ -27,8 +27,7 @@ from fastapi.encoders import jsonable_encoder
 import api
 from maritime_watch import collector, store, zones
 from maritime_watch.eco import with_fuel
-from maritime_watch.references import (CO2_PER_T_FUEL, SFOC_AUX_G_KWH, SFOC_MAIN_G_KWH, SPREAD, STOP_KN,
-                                       TRANSIT_KN)
+from maritime_watch.references import (CO2_PER_T_FUEL, SFOC_AUX_G_KWH, SFOC_MAIN_G_KWH, STOP_KN, TRANSIT_KN)
 
 STATE_FILE = "site-state.json"  # à côté de la base : heure des dernières collectes lentes
 VESSELS_EVERY = timedelta(seconds=collector.VESSELS_EVERY_S)
@@ -128,8 +127,7 @@ def export(db: Path, out: Path, errors: list[str] | None = None) -> dict:
             "repo_url": f"https://github.com/{repo}" if repo else None,
             "n_ships": len(keep), "n_cards": n_cards, "errors": errors or [],
             "constants": {"sfoc_main_g_kwh": SFOC_MAIN_G_KWH, "sfoc_aux_g_kwh": SFOC_AUX_G_KWH,
-                          "co2_per_t_fuel": CO2_PER_T_FUEL, "stop_kn": STOP_KN, "transit_kn": TRANSIT_KN,
-                          "spread": SPREAD}}
+                          "co2_per_t_fuel": CO2_PER_T_FUEL, "stop_kn": STOP_KN, "transit_kn": TRANSIT_KN}}
     write(data_dir / "meta.json", meta)
 
     page = api.PAGE.read_text(encoding="utf-8")

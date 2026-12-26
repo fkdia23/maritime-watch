@@ -23,6 +23,7 @@ from maritime_watch import collector, icons, store, zones
 from maritime_watch.eco import category_medians, fleet_eco, phase, with_fuel
 from maritime_watch.flags import eu_rules, flag
 from maritime_watch.lifecycle import ship_card
+from maritime_watch.precision import methodology_rows, precision
 from maritime_watch.references import CATEGORY_LABELS, CO2_PER_T_FUEL, MAX_GAP_H, SOURCES, STOP_KN, figure, methodology
 
 DB = Path(os.environ.get("MW_DB", store.DB_PATH))
@@ -186,15 +187,14 @@ def zone_detail(zone_id: str) -> dict:
                 "note_data": "Pas encore de données : le collecteur les charge au démarrage puis toutes les 6 h."}
     word = "escales" if zone["kind"] == "port" else "passages"
     figures = {
-        f"{word.capitalize()} le {s['last_day'][8:10]}/{s['last_day'][5:7]}": figure(s["last_total"], "navires", "mesuré", "portwatch", spread=0),
-        "Moyenne sur 7 jours": figure(s["avg_7d"], "par jour", "mesuré", "portwatch", spread=0),
-        "Moyenne sur 30 jours": figure(s["avg_30d"], "par jour", "mesuré", "portwatch", spread=0),
-        "Sur un an (30 derniers jours)": figure(s["change_pct"], "%", "mesuré", "portwatch", spread=0),
-        "Part des pétroliers et chimiquiers (30 j)": figure(s["tanker_share_30d"], "%", "mesuré", "portwatch", spread=0),
+        f"{word.capitalize()} le {s['last_day'][8:10]}/{s['last_day'][5:7]}": figure(s["last_total"], "navires", "mesuré", "portwatch"),
+        "Moyenne sur 7 jours": figure(s["avg_7d"], "par jour", "mesuré", "portwatch"),
+        "Moyenne sur 30 jours": figure(s["avg_30d"], "par jour", "mesuré", "portwatch"),
+        "Sur un an (30 derniers jours)": figure(s["change_pct"], "%", "mesuré", "portwatch"),
+        "Part des pétroliers et chimiquiers (30 j)": figure(s["tanker_share_30d"], "%", "mesuré", "portwatch"),
     }
     if zone["kind"] != "port":  # PortWatch ne donne pas de capacité pour les escales
-        figures["Capacité transportée (moyenne 30 j)"] = figure(s["capacity_30d_t"], "t par jour", "estimé", "portwatch",
-                                                                 spread=0)
+        figures["Capacité transportée (moyenne 30 j)"] = figure(s["capacity_30d_t"], "t par jour", "estimé", "portwatch")
     notes = {"Sur un an (30 derniers jours)": s["change_note"]} if s["change_note"] else {}
     return {**zone, "word": word, "summary": s, "figures": figures, "notes": notes, "source": SOURCES["portwatch"]}
 
@@ -256,7 +256,7 @@ def ship_archive(mmsi: int) -> dict:
         "CO₂ émis depuis le début du suivi": figure(days["co2_t"].sum(min_count=1), "t", "estimé", "omi_ghg4"),
         "Carburant depuis le début du suivi": figure(days["fuel_t"].sum(min_count=1), "t", "estimé", "omi_ghg4"),
         "SOx depuis le début du suivi": figure(days["sox_kg"].sum(min_count=1), "kg", "estimé", "omi_soufre"),
-        "Distance depuis le début du suivi": figure(days["distance_nm"].sum(min_count=1), "milles", "mesuré", "digitraffic", spread=0),
+        "Distance depuis le début du suivi": figure(days["distance_nm"].sum(min_count=1), "milles", "mesuré", "digitraffic"),
     }
     return {"days": records(days.drop(columns="mmsi")), "totals": totals}
 
@@ -268,7 +268,7 @@ def _is_military(mmsi: int) -> bool:
 
 @app.get("/eco/summary")
 def eco_summary() -> dict:
-    """Bilan de la flotte observée : totaux avec fourchettes, par catégorie, plus gros émetteurs."""
+    """Bilan de la flotte observée : totaux, précision mesurée, par catégorie, plus gros émetteurs."""
     data = snapshot()
     fleet = data["fleet"]
     if fleet.empty:
@@ -281,7 +281,7 @@ def eco_summary() -> dict:
         "CO₂": figure(est["co2_t"].sum(min_count=1), "t CO₂", "estimé", "omi_ghg4"),
         "SOx": figure(est["sox_kg"].sum(min_count=1), "kg", "estimé", "omi_soufre"),
         "Temps à l'arrêt moteurs tournants": figure(
-            100 * fleet["hours_stop"].sum() / hours if hours else None, "%", "mesuré", "digitraffic", spread=0),
+            100 * fleet["hours_stop"].sum() / hours if hours else None, "%", "mesuré", "digitraffic"),
     }
     by_cat = (est.groupby("category").agg(n_ships=("mmsi", "count"),
                                           co2_t=("co2_t", lambda s: s.sum(min_count=1)),
@@ -299,6 +299,7 @@ def eco_summary() -> dict:
         "n_ships": int(len(fleet)), "n_estimable": int(len(est)),
         "n_without_dimensions": int((~fleet["estimable"]).sum()),
         "totals": totals,
+        "precision": precision()["text"],
         "by_category": records(by_cat),
         "top": records(top[["mmsi", "name", "category_label", "hours_observed", "hours_stop", "distance_nm",
                             "fuel_t", "co2_t", "sox_kg", "co2_kg_per_nm"]]),
@@ -343,8 +344,9 @@ def ship_eco(mmsi: int) -> dict:
 @app.get("/references")
 def references() -> dict:
     """Méthodologie : chaque coefficient, sa valeur et sa source."""
-    return {"coefficients": methodology(), "sources": SOURCES,
-            "rules": ["Chaque chiffre affiche sa nature (mesuré, déclaré, estimé, corrélé), une fourchette et sa source.",
+    return {"coefficients": methodology() + methodology_rows(), "sources": SOURCES,
+            "rules": ["Chaque chiffre affiche sa nature (mesuré, déclaré, estimé, corrélé) et sa source.",
+                      "Une fourchette n'est affichée que si l'erreur a été mesurée : le CO₂ en transit.",
                       "Les navires militaires sont exclus par principe.",
                       "Pour la plaisance, le type est affiché, pas le nom.",
                       "Le crédit de seconde vie est affiché à part, jamais déduit du bilan.",

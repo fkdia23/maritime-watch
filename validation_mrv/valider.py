@@ -69,6 +69,19 @@ d["ecart_vitesse"] = d["vitesse_ais_kn"] / d["vitesse_moy_kn"] - 1
 d.sort_values("erreur_rel").to_csv(R / "navires_apparies.csv", index=False, float_format="%.4f")
 
 journal["global"] = {**M.mesures(d["kg_mille_modele"], d["kg_mille_mer"]), "ic95": M.bootstrap(d["kg_mille_modele"], d["kg_mille_mer"])}
+def bilan(g):
+    ic = M.bootstrap(g["kg_mille_modele"], g["kg_mille_mer"])["erreur_abs_mediane"]
+    return {**M.mesures(g["kg_mille_modele"], g["kg_mille_mer"]), "ic95_erreur_bas": ic[0], "ic95_erreur_haut": ic[1],
+            **M.fourchette(g["kg_mille_modele"], g["kg_mille_mer"])}
+
+
+# Ce que l'application affiche : lu par maritime_watch/precision.py (groupes d'au moins 8 navires, sinon global)
+(R / "precision.json").write_text(json.dumps({
+    "periode_ais_utc": [str(pos["ts_utc"].min()), str(pos["ts_utc"].max())], "annee_mrv": 2025, "min_navires": 8, "min_milles": MIN_MILLES,
+    "global": bilan(d), "effectifs": d["categorie"].value_counts().to_dict(),
+    "categories": {k: bilan(g) for k, g in d.groupby("categorie") if len(g) >= 8},
+    "types_mrv": {k: bilan(g) for k, g in d.groupby("type_mrv") if len(g) >= 8}},
+    ensure_ascii=False, indent=1, default=float), encoding="utf-8")
 journal["global_contre_intensite_publiee"] = M.mesures(d["kg_mille_modele"], d["kg_mille_publie"])
 for cle in ("type_mrv", "categorie"):
     t = pd.DataFrame([{cle: k, **M.mesures(g["kg_mille_modele"], g["kg_mille_mer"]),

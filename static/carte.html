@@ -153,7 +153,7 @@ input[type=range] { flex: 1; accent-color: var(--transit); }
 .facts { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; }
 .facts dt { color: var(--muted); }
 .facts dd { margin: 0; }
-.facts a { color: var(--accent); }
+.facts a, .box a, .kpi a { color: var(--accent); }
 .tiles { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .tile { position: relative; padding: 9px 10px; border-radius: 8px; background: var(--card-2); border: 1px solid var(--border); cursor: help; }
 .tile span { display: block; color: var(--muted); font-size: 11px; padding-right: 52px; }
@@ -410,9 +410,10 @@ async function shipStatic(mmsi, part) {
     Object.assign(card.position, { lat: s.fix_lat, lon: s.fix_lon, sog_kn: s.sog_kn, cog_deg: s.cog_deg, phase: s.phase,
                                    last_ts_utc: s.last_ts_utc });
     const now = card.kpis?.live?.["CO₂ en ce moment"];
-    if (now && s.co2_now_t_per_h != null)
-      Object.assign(now, { value: s.co2_now_t_per_h, low: s.co2_now_t_per_h * (1 - off.meta.spread),
-                           high: s.co2_now_t_per_h * (1 + off.meta.spread) });
+    if (now && s.co2_now_t_per_h != null) {  // fourchette : en transit seulement, comme dans lifecycle.py
+      const v = s.co2_now_t_per_h, p = s.phase === "transit" ? card.precision : null;
+      Object.assign(now, { value: v, low: p && v * p.ratio_low, high: p && v * p.ratio_high });
+    }
   }
   return card;
 }
@@ -441,6 +442,8 @@ const decimals = (f) => (f.unit === "navires" ? 0 : ["par jour", "%"].includes(f
   : digits(f.value));
 const value = (f) => (f ? `${fr(f.value, decimals(f))} ${f.unit === "navires" ? plural(f.value, "navires") : f.unit}` : "—");
 const range = (f) => (f && f.low !== f.high ? `${fr(f.low, digits(f.value))} à ${fr(f.high, digits(f.value))}` : "");
+const uncertainty = (f) => range(f) || (f.nature === "mesuré" || f.low != null ? "&nbsp;" : "incertitude non mesurée");
+const VALIDATION = STATIC ? "validation.html" : "/validation";  // précision du CO₂, mesurée contre EU THETIS-MRV
 const hhmm = (iso) => (iso ? iso.slice(11, 16) : "—");
 const shipName = (s) => s.name || (s.category === "plaisance" ? "Plaisance (nom masqué)" : "Nom inconnu");
 const icon = (cat) => (state.icons ? state.icons.legend[cat] || state.icons.legend.autre : "");
@@ -647,7 +650,7 @@ function renderHeader() {
   $("kpis").innerHTML =
     kpi("Navires suivis (24 h)", fr(ships.length, 0), "", "var(--transit)") +
     kpi("À l'arrêt, moteurs tournants", fr(stopped, 0), ships.length ? `${fr((100 * stopped) / ships.length, 0)} %` : "", "var(--warning)") +
-    kpi(`CO₂ émis ${windowText()} (estimé)`, co2 ? value(co2) : state.summary ? "données insuffisantes" : "…", co2 ? range(co2) : "", "var(--inconnue)") +
+    kpi(`CO₂ émis ${windowText()} (estimé)`, co2 ? value(co2) : state.summary ? "données insuffisantes" : "…", `<a href="${VALIDATION}">précision mesurée</a>`, "var(--inconnue)") +
     kpi("Construits avant 2002 (amiante probable)", fr(old, 0), `sur ${fr(known, 0)} d'âge connu`, "var(--critical)") +
     kpi("Dernière mise à jour", state.lastUpdate ? state.lastUpdate.toLocaleTimeString("fr-FR", { timeZone: "UTC" }) : "—", "UTC", "var(--good)");
   if (state.mode === "live") $("ptime").textContent = state.lastUpdate ? dateFr(state.lastUpdate) : "";
@@ -798,7 +801,8 @@ function renderOverview() {
         return `<div data-mmsi="${s.mmsi}"><img src="${icon(live?.category || "autre")}" alt=""><span>${esc(s.name || "Nom inconnu")}
           <small class="note" style="display:block">${esc(s.category_label)}</small></span><em>${fr(s.co2_t, 1)} t</em></div>`; }).join("")
       || `<p class="note">Le collecteur remplit la base minute après minute.</p>`}</div>
-      <p class="note">Fourchette ±30 % ; source : OMI, quatrième étude GES (2020).</p></div>`;
+      <p class="note">Méthode : OMI, quatrième étude GES (2020). ${esc(state.summary?.precision || "")}</p>
+      <p><a href="${VALIDATION}">Voir la validation du CO₂</a></p></div>`;
   $("panel").querySelectorAll("[data-mmsi]").forEach((row) => row.addEventListener("click", () => select(Number(row.dataset.mmsi), true)));
 }
 
@@ -920,7 +924,7 @@ function hookWeeklyChart(rows) {
 function tile(name, f, why) {
   const missing = why || "Données insuffisantes (dimensions, année ou heures observées)";
   return `<div class="tile" title="${esc(f ? "Source : " + f.source : missing)}">
-    <span>${esc(name)}</span><b>${value(f)}</b><small>${f ? range(f) || "&nbsp;" : esc(why || "données insuffisantes")}</small>
+    <span>${esc(name)}</span><b>${value(f)}</b><small>${f ? uncertainty(f) : esc(why || "données insuffisantes")}</small>
     ${f ? `<em class="nat ${esc(f.nature)}">${esc(f.nature)}</em>` : ""}</div>`;
 }
 function gauge(score) {
@@ -994,8 +998,9 @@ function tabEco(c) {
   const lv = c.kpis.live, lf = c.kpis.life;
   return `<div class="box"><h4>Mesures et estimations, dernières 24 h</h4><div class="tiles">
       ${Object.entries(lv).map(([k, f]) => tile(k, f)).join("")}</div>
-      <p class="note">CO₂, carburant et SOx : estimés à partir de la vitesse mesurée et d'un profil type de sa catégorie (±30 %).
-      Survolez une valeur pour voir sa source.</p></div>
+      <p class="note">CO₂, carburant et SOx : estimés à partir de la vitesse mesurée et d'un profil type de sa catégorie.
+      Survolez une valeur pour voir sa source.</p>
+      <p class="note">${esc(c.precision.text)} <a href="${VALIDATION}">Voir la validation</a></p></div>
     <div class="box"><h4>Sur toute sa vie (projection)</h4><div class="tiles">
       ${Object.entries(lf).map(([k, f]) => tile(k, f)).join("")}</div>
       <p class="note">Carburant et CO₂ d'exploitation = rythme observé × 8 760 h × ${c.age_years ?? "?"} ans : une tendance (corrélé),

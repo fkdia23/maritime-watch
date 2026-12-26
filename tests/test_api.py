@@ -61,11 +61,11 @@ def test_project_extends_the_last_fix_along_the_course() -> None:
     assert api.project(60.0, 24.0, 12.0, None, 60) == (60.0, 24.0, False)   # cap inconnu
 
 
-def test_summary_totals_carry_range_nature_and_source(client) -> None:
+def test_summary_totals_carry_nature_source_and_measured_precision(client) -> None:
     summary = client.get("/eco/summary").json()
     co2 = summary["totals"]["CO₂"]
-    assert co2["low"] == pytest.approx(co2["value"] * 0.7, rel=0.01)
-    assert co2["high"] == pytest.approx(co2["value"] * 1.3, rel=0.01)
+    assert co2["low"] is None and co2["high"] is None  # total à quai compris : erreur non mesurée, pas de fourchette
+    assert "THETIS-MRV" in summary["precision"]
     assert co2["nature"] == "estimé" and co2["source"]
     assert summary["top"][0]["name"] == "VALIDE"
 
