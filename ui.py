@@ -37,7 +37,7 @@ def digits_for(v: float) -> int:
 
 
 def value_text(fig: dict | None) -> str:
-    return "—" if not fig else f"{fr(fig['value'], digits_for(fig['value']))} {fig['unit']}"
+    return "données insuffisantes" if not fig else f"{fr(fig['value'], digits_for(fig['value']))} {fig['unit']}"
 
 
 def range_text(fig: dict | None) -> str:
@@ -50,7 +50,7 @@ def range_text(fig: dict | None) -> str:
 def figures_table(figures: dict) -> pd.DataFrame:
     rows = [{"Indicateur": name, "Valeur": value_text(f), "Fourchette": range_text(f),
              "Nature": f["nature"] if f else "",
-             "Source": f["source"] if f else "pas encore assez de données (dimensions, année ou heures observées)"}
+             "Source": f["source"] if f else "dimensions, année ou heures observées manquantes"}
             for name, f in figures.items()]
     return pd.DataFrame(rows)
 

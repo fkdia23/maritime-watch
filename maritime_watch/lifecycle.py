@@ -159,6 +159,7 @@ def ship_card(vessel: dict, eco: dict | None, category_median_kg_per_nm: float |
                 "CO₂ émis (24 h)": figure(eco and eco.get("co2_t"), "t", "estimé", "omi_ghg4"),
                 "Carburant (24 h)": figure(eco and eco.get("fuel_t"), "t", "estimé", "omi_ghg4"),
                 "SOx (24 h)": figure(eco and eco.get("sox_kg"), "kg", "estimé", "omi_soufre"),
+                "Heures observées (24 h)": figure(eco and eco.get("hours_observed"), "h", "mesuré", "digitraffic", spread=0),
                 "Distance (24 h)": figure(eco and eco.get("distance_nm"), "milles", "mesuré", "digitraffic", spread=0),
                 "Temps à l'arrêt (24 h)": figure(100 * eco["stop_share"] if eco and eco.get("stop_share") is not None
                                                   else None, "%", "mesuré", "digitraffic", spread=0),

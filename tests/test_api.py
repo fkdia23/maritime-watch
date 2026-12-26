@@ -70,6 +70,31 @@ def test_summary_totals_carry_range_nature_and_source(client) -> None:
     assert summary["top"][0]["name"] == "VALIDE"
 
 
+def test_ship_seen_only_once_says_insufficient_data_not_zero(client) -> None:
+    now = collector.utcnow()
+    store.save_vessels(parse_vessels([vessel(999000009, 70, 80, 20, 8, 8, name="VU UNE FOIS")]), now, api.DB)
+    store.save_positions([{"mmsi": 999000009, "ts_utc": now, "lat": 60.0, "lon": 24.0, "sog_kn": 10.0,
+                           "cog_deg": 90.0, "nav_status": 0}], api.DB)
+    live = client.get("/ships/999000009/eco").json()["kpis"]["live"]
+    assert live["CO₂ émis (24 h)"] is None and live["Distance (24 h)"] is None  # affichés « données insuffisantes »
+    assert live["Heures observées (24 h)"]["value"] == 0 and live["CO₂ en ce moment"]["value"] > 0
+    assert 999000009 not in [s["mmsi"] for s in client.get("/eco/summary").json()["top"]]
+    collector.update_archive(api.DB)
+    archive = client.get("/ships/999000009/archive").json()
+    assert archive["days"][0]["co2_t"] is None and archive["totals"]["CO₂ émis depuis le début du suivi"] is None
+
+
+def test_archived_day_without_hours_is_not_zero(tmp_path) -> None:
+    from contextlib import closing
+    db = tmp_path / "old.sqlite"
+    store.init_db(db)
+    with closing(store.connect(db)) as conn, conn:  # lignes écrites avant la correction, puis un vrai bilan
+        conn.executemany("INSERT INTO ship_daily (mmsi, day, hours_observed, fuel_t, co2_t, sox_kg) VALUES (1, ?, ?, ?, ?, ?)",
+                         [("2026-12-17", 0, 0, 0, 0), ("2026-12-18", 2, 0, 0, 0)])
+    co2 = store.load_archive(1, db)["co2_t"]
+    assert co2.isna().tolist() == [True, False] and co2.iloc[1] == 0  # un vrai zéro reste zéro
+
+
 def test_ship_card_and_refusals(client) -> None:
     card = client.get("/ships/999000001/eco").json()
     assert card["name"] == "VALIDE" and card["wikidata"] == "Q111"

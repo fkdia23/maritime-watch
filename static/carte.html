@@ -647,7 +647,7 @@ function renderHeader() {
   $("kpis").innerHTML =
     kpi("Navires suivis (24 h)", fr(ships.length, 0), "", "var(--transit)") +
     kpi("À l'arrêt, moteurs tournants", fr(stopped, 0), ships.length ? `${fr((100 * stopped) / ships.length, 0)} %` : "", "var(--warning)") +
-    kpi(`CO₂ émis ${windowText()} (estimé)`, co2 ? value(co2) : "…", co2 ? range(co2) : "", "var(--inconnue)") +
+    kpi(`CO₂ émis ${windowText()} (estimé)`, co2 ? value(co2) : state.summary ? "données insuffisantes" : "…", co2 ? range(co2) : "", "var(--inconnue)") +
     kpi("Construits avant 2002 (amiante probable)", fr(old, 0), `sur ${fr(known, 0)} d'âge connu`, "var(--critical)") +
     kpi("Dernière mise à jour", state.lastUpdate ? state.lastUpdate.toLocaleTimeString("fr-FR", { timeZone: "UTC" }) : "—", "UTC", "var(--good)");
   if (state.mode === "live") $("ptime").textContent = state.lastUpdate ? dateFr(state.lastUpdate) : "";
@@ -918,9 +918,9 @@ function hookWeeklyChart(rows) {
 }
 
 function tile(name, f, why) {
-  const missing = why || "Pas encore assez de données (dimensions, année ou heures observées)";
+  const missing = why || "Données insuffisantes (dimensions, année ou heures observées)";
   return `<div class="tile" title="${esc(f ? "Source : " + f.source : missing)}">
-    <span>${esc(name)}</span><b>${value(f)}</b><small>${f ? range(f) || "&nbsp;" : esc(why || "pas encore assez de données")}</small>
+    <span>${esc(name)}</span><b>${value(f)}</b><small>${f ? range(f) || "&nbsp;" : esc(why || "données insuffisantes")}</small>
     ${f ? `<em class="nat ${esc(f.nature)}">${esc(f.nature)}</em>` : ""}</div>`;
 }
 function gauge(score) {
@@ -1044,7 +1044,7 @@ function tabArchive(c) {
   const bars = days.map((d, i) => {
     const bh = ((d.co2_t || 0) / max) * (h - 30), x = 10 + i * (bw + 4), y = h - 18 - bh;
     return `<rect class="bar" x="${x}" y="${y}" width="${bw}" height="${Math.max(bh, 1)}" rx="3">
-      <title>${d.day} : ${fr(d.co2_t, 2)} t de CO₂ (estimé), ${fr(d.hours_observed, 1)} h observées</title></rect>
+      <title>${d.day} : ${d.co2_t == null ? "CO₂ : données insuffisantes" : fr(d.co2_t, 2) + " t de CO₂ (estimé)"}, ${fr(d.hours_observed, 1)} h observées</title></rect>
       <text x="${x + bw / 2}" y="${h - 4}" text-anchor="middle">${d.day.slice(8, 10)}/${d.day.slice(5, 7)}</text>`;
   }).join("");
   return `<div class="box"><h4>Depuis le début du suivi</h4>
@@ -1054,7 +1054,8 @@ function tabArchive(c) {
     <div class="box"><h4>CO₂ par jour (estimé, t)</h4><svg class="bars" width="100%" viewBox="0 0 ${w} ${h}">${bars}</svg></div>
     <div class="box"><h4>Journal</h4><table><tr><th>Jour</th><th class="n">Heures</th><th class="n">Milles</th><th class="n">Carburant (t)</th><th class="n">CO₂ (t)</th></tr>
       ${days.slice().reverse().map((d) => `<tr><td>${d.day}</td><td class="n">${fr(d.hours_observed, 1)}</td><td class="n">${fr(d.distance_nm, 0)}</td>
-        <td class="n">${fr(d.fuel_t, 2)}</td><td class="n">${fr(d.co2_t, 2)}</td></tr>`).join("")}</table></div>`;
+        <td class="n">${fr(d.fuel_t, 2)}</td><td class="n">${fr(d.co2_t, 2)}</td></tr>`).join("")}</table>
+      <p class="note">« — » : données insuffisantes, aucune durée observée ce jour-là.</p></div>`;
 }
 
 /* --- Démarrage ----------------------------------------------------------------------------- */

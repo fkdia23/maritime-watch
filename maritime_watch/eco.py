@@ -65,9 +65,9 @@ def intervals(positions: pd.DataFrame, drop_jumps: bool = True) -> pd.DataFrame:
     df["dt_h"] = (nxt["ts_utc"] - df["ts_utc"]).dt.total_seconds() / 3600
     df.loc[df["dt_h"] > MAX_GAP_H, "dt_h"] = 0.0      # trou de signal : rien n'est compté
     df["dt_h"] = df["dt_h"].fillna(0.0)                 # dernière position : pas d'intervalle après
-    df["dist_nm"] = np.where(df["dt_h"] > 0, haversine_nm(df["lat"], df["lon"], nxt["lat"], nxt["lon"]), 0.0)
+    df["dist_nm"] = np.where(df["dt_h"] > 0, haversine_nm(df["lat"], df["lon"], nxt["lat"], nxt["lon"]), np.nan)
     if drop_jumps:                                      # position fausse : rien n'est compté non plus
-        df.loc[gps_jump(df), ["dt_h", "dist_nm"]] = 0.0
+        df.loc[gps_jump(df), ["dt_h", "dist_nm"]] = (0.0, np.nan)
     df["phase"] = df["sog_kn"].map(phase)
     return df
 
@@ -82,6 +82,7 @@ def with_fuel(positions: pd.DataFrame, vessels: pd.DataFrame) -> tuple[pd.DataFr
     rates = [None if profiles[m] is None else fuel_rate_t_per_h(profiles[m], s)
              for m, s in zip(df["mmsi"], df["sog_kn"])]
     df["fuel_t"] = pd.to_numeric(pd.Series(rates, index=df.index), errors="coerce") * df["dt_h"]
+    df.loc[df["dt_h"] == 0, "fuel_t"] = np.nan  # rien d'observé : inconnu, pas zéro
     return df, profiles
 
 
@@ -99,7 +100,7 @@ def fleet_eco(positions: pd.DataFrame, vessels: pd.DataFrame) -> pd.DataFrame:
         counted_h = hours["transit"] + hours["manœuvre"] + hours["arrêt"]
         fuel = g["fuel_t"].sum(min_count=1) if prof else np.nan
         now_rate = fuel_rate_t_per_h(prof, last["sog_kn"]) if prof else None
-        distance = g["dist_nm"].sum()
+        distance = g["dist_nm"].sum(min_count=1)
         name = last["name"]
         if last["category"] == "plaisance":
             name = None  # petits navires liés à des personnes : le type, pas le nom
@@ -131,10 +132,10 @@ def daily_eco(positions: pd.DataFrame, vessels: pd.DataFrame) -> pd.DataFrame:
     df["day"] = df["ts_utc"].dt.strftime("%Y-%m-%d")
     for key, p in (("hours_transit", "transit"), ("hours_manoeuvre", "manœuvre"), ("hours_stop", "arrêt")):
         df[key] = df["dt_h"].where(df["phase"] == p, 0.0)
+    total = lambda s: s.sum(min_count=1)  # aucune valeur connue : vide, pas zéro
     out = (df.groupby(["mmsi", "day"])
              .agg(hours_transit=("hours_transit", "sum"), hours_manoeuvre=("hours_manoeuvre", "sum"),
-                  hours_stop=("hours_stop", "sum"), distance_nm=("dist_nm", "sum"),
-                  fuel_t=("fuel_t", lambda s: s.sum(min_count=1)), n_positions=("ts_utc", "size"),
+                  hours_stop=("hours_stop", "sum"), distance_nm=("dist_nm", total), fuel_t=("fuel_t", total), n_positions=("ts_utc", "size"),
                   first_utc=("ts_utc", "min"), last_utc=("ts_utc", "max"))
              .reset_index())
     out["hours_observed"] = out["hours_transit"] + out["hours_manoeuvre"] + out["hours_stop"]

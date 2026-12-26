@@ -256,7 +256,7 @@ def ship_archive(mmsi: int) -> dict:
         "CO₂ émis depuis le début du suivi": figure(days["co2_t"].sum(min_count=1), "t", "estimé", "omi_ghg4"),
         "Carburant depuis le début du suivi": figure(days["fuel_t"].sum(min_count=1), "t", "estimé", "omi_ghg4"),
         "SOx depuis le début du suivi": figure(days["sox_kg"].sum(min_count=1), "kg", "estimé", "omi_soufre"),
-        "Distance depuis le début du suivi": figure(days["distance_nm"].sum(), "milles", "mesuré", "digitraffic", spread=0),
+        "Distance depuis le début du suivi": figure(days["distance_nm"].sum(min_count=1), "milles", "mesuré", "digitraffic", spread=0),
     }
     return {"days": records(days.drop(columns="mmsi")), "totals": totals}
 
@@ -277,17 +277,18 @@ def eco_summary() -> dict:
     est = fleet[fleet["estimable"]]
     hours = fleet["hours_observed"].sum()
     totals = {
-        "Carburant": figure(est["fuel_t"].sum(), "t", "estimé", "omi_ghg4"),
-        "CO₂": figure(est["co2_t"].sum(), "t CO₂", "estimé", "omi_ghg4"),
-        "SOx": figure(est["sox_kg"].sum(), "kg", "estimé", "omi_soufre"),
+        "Carburant": figure(est["fuel_t"].sum(min_count=1), "t", "estimé", "omi_ghg4"),
+        "CO₂": figure(est["co2_t"].sum(min_count=1), "t CO₂", "estimé", "omi_ghg4"),
+        "SOx": figure(est["sox_kg"].sum(min_count=1), "kg", "estimé", "omi_soufre"),
         "Temps à l'arrêt moteurs tournants": figure(
             100 * fleet["hours_stop"].sum() / hours if hours else None, "%", "mesuré", "digitraffic", spread=0),
     }
-    by_cat = (est.groupby("category").agg(n_ships=("mmsi", "count"), co2_t=("co2_t", "sum"),
+    by_cat = (est.groupby("category").agg(n_ships=("mmsi", "count"),
+                                          co2_t=("co2_t", lambda s: s.sum(min_count=1)),
                                           hours=("hours_observed", "sum"))
               .reset_index().sort_values("co2_t", ascending=False))
     by_cat["category_label"] = by_cat["category"].map(CATEGORY_LABELS)
-    top = est.sort_values("co2_t", ascending=False).head(15)
+    top = est.dropna(subset=["co2_t"]).sort_values("co2_t", ascending=False).head(15)
     return {
         "now_utc": data["now"].isoformat(),
         "collecting_since_utc": collector.STATUS["started_utc"],

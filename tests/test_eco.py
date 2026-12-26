@@ -71,6 +71,22 @@ def test_ship_without_jump_keeps_exactly_the_same_balance() -> None:
     pd.testing.assert_frame_equal(alone, both[both["mmsi"] == 1])
 
 
+def test_no_observed_time_gives_no_balance_but_a_true_zero_stays_zero() -> None:
+    positions = pd.concat([
+        track(1, [(0, 60.0, 24.0, 12)]),                                   # une seule position
+        track(2, [(0, 60.0, 24.0, 12), (50, 60.1, 24.0, 12)]),             # un trou de signal
+        track(3, [(0, 60.0, 24.0, 12), (10, 63.0, 24.0, 12)]),             # un saut GPS
+        track(4, [(0, 60.0, 24.0, float("nan")), (10, 60.01, 24.0, float("nan"))]),        # vitesse inconnue
+        track(5, [(0, 60.0, 24.0, 0.0), (10, 60.0, 24.0, 0.0)]),           # 10 min à quai
+    ])
+    fiches = vessels(*[(m, "X", 70, 100, 20) for m in range(1, 6)])
+    fleet, daily = fleet_eco(positions, fiches).set_index("mmsi"), daily_eco(positions, fiches).set_index("mmsi")
+    for bilan in (fleet, daily):
+        assert bilan.loc[[1, 2, 3, 4], ["fuel_t", "co2_t", "sox_kg"]].isna().all(axis=None)
+        assert bilan.loc[[1, 2, 3], "distance_nm"].isna().all() and (bilan.loc[[1, 2, 3, 4], "hours_observed"] == 0).all()
+        assert bilan.loc[5, "distance_nm"] == 0 and bilan.loc[5, "co2_t"] > 0  # à quai : zéro mille, mais du CO₂
+
+
 def test_empty_positions() -> None:
     empty = track(1, [(0, 60.0, 24.0, 12)]).iloc[:0]
     assert intervals(empty).empty and fleet_eco(empty, vessels((1, "A", 70, 100, 20))).empty

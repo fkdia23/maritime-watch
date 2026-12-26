@@ -176,7 +176,10 @@ def save_daily(daily: pd.DataFrame, path: Path = DB_PATH) -> None:
 
 def load_archive(mmsi: int, path: Path = DB_PATH) -> pd.DataFrame:
     with closing(connect(path)) as conn:
-        return pd.read_sql_query("SELECT * FROM ship_daily WHERE mmsi = ? ORDER BY day", conn, params=(mmsi,))
+        days = pd.read_sql_query("SELECT * FROM ship_daily WHERE mmsi = ? ORDER BY day", conn, params=(mmsi,))
+    # Les archives d'avant cette règle notaient 0 t pour un jour sans aucune heure observée
+    days.loc[days["hours_observed"] == 0, ["fuel_t", "co2_t", "sox_kg"]] = None
+    return days
 
 
 ZONE_COLUMNS = ["zone_id", "day", "n_total", "n_container", "n_dry_bulk", "n_general_cargo", "n_roro", "n_tanker",
