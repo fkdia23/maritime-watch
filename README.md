@@ -24,7 +24,7 @@ Ce dépôt est né de ma curiosité. Je me suis demandé ce que devient un navir
 Ce que j'en ai retenu :
 
 - **La plupart des navires finissent sur une plage.** En 2025, 85 % du tonnage démantelé dans le monde l'a été par échouage sur les plages du Bangladesh, de l'Inde et du Pakistan (ONG Shipbreaking Platform).
-- **Un navire est aussi un stock de matières dangereuses.** Il contient de l'amiante, des PCB, des métaux lourds et des hydrocarbures : environ 1,29 % de son poids à vide (Jain et al., 2017). Pour le ferry VIKING CINDERELLA, construit en 1989, le prototype estime ce stock à environ 230 t (entre 162 et 302 t), amiante probable.
+- **Un navire est aussi un stock de matières dangereuses.** Il contient de l'amiante, des PCB, des métaux lourds et des hydrocarbures : environ 1,29 % de son poids à vide (Jain et al., 2017). Pour le ferry VIKING CINDERELLA, construit en 1989, le prototype estime ce stock à environ 230 t, amiante probable (l'incertitude de ce chiffre n'a pas été mesurée).
 - **Ce sont les ouvriers et les populations qui vivent autour de ces plages qui en paient le prix.** Sur le sable, sans confinement, ces matières finissent dans la mer, les sédiments et les poumons.
 - **Les règles existent, mais elles sont contournées.** Un navire peut, par exemple, changer de pavillon juste avant sa fin de vie pour échapper aux règles européennes.
 
@@ -117,11 +117,11 @@ L'interface Streamlit regroupe en quatre onglets le bilan éco de la flotte, la 
 
 ## 📊 Les KPI éco-responsables
 
-**Règle de rigueur :** chaque chiffre affiche sa **nature**, sa **fourchette** et sa **source**. La nature est l'une de ces quatre :
+**Règle de rigueur :** chaque chiffre affiche sa **nature** et sa **source**, et une **fourchette** seulement quand l'erreur a été mesurée. La nature est l'une de ces quatre :
 
 - **mesuré** : lu dans l'AIS ;
 - **déclaré** : saisi par l'équipage ou lu dans un registre ;
-- **estimé** : calculé par un modèle, à ±30 % ;
+- **estimé** : calculé par un modèle ;
 - **corrélé** : extrapolé d'une tendance.
 
 Au survol, la source s'affiche.
@@ -147,10 +147,30 @@ Au survol, la source s'affiche.
 - **Carburant** = (P_max × (v / v_conception)³ × 190 g/kWh + P_aux × 220 g/kWh) × durée. P_max et P_aux sont estimées à partir de la longueur et de la largeur AIS, avec un profil type par catégorie. Les auxiliaires grandissent avec le navire : une navette de 34 m n'a pas les 2 500 kW d'un grand ferry.
 - **CO₂** = carburant × 3,206. **SOx** = carburant × 0,10 % × 2, toute la zone étant une zone de contrôle des émissions (Baltique).
 - **Trous de signal** : un intervalle de plus de 30 min sans signal n'est pas compté.
+- **Sauts GPS** : un intervalle n'est pas compté non plus si la distance contredit la vitesse déclarée (plus de 1,5 × vitesse × durée + 0,5 mille), ou si la vitesse dépasse 40 nœuds.
+- **Données insuffisantes** : sans aucune durée observée, le CO₂ n'est pas estimé. L'écran le dit, au lieu d'afficher 0 t.
 - **Poids à vide** (poids lège) = longueur × largeur × coefficient de la catégorie. La composition suit Jain et al. (2017) : 84,6 % d'acier, 1,29 % de matières dangereuses.
 - **Toxiques** : l'amiante est probable avant 2002 et possible jusqu'en 2011 (SOLAS). Les PCB, le mercure, le plomb et le cobalt sont signalés comme possibles, mais pas quantifiés.
 - **Sur toute la vie** = rythme observé × 8 760 h × âge. C'est une tendance, pas une mesure ; il faut au moins 1 h d'observation et l'année de mise en service.
 - **Seconde vie** = acier × (2,65 − 0,76) t CO₂e/t : l'écart entre acier neuf et acier recyclé.
+
+### Le CO₂ est-il juste ? La validation
+
+J'ai comparé le CO₂ par mille en transit de 173 navires à leurs déclarations officielles, [EU THETIS-MRV](https://mrv.emsa.europa.eu/) 2025.
+
+| Catégorie (AIS) | Navires | Erreur médiane | Biais médian | Fourchette (× estimation) |
+|---|---|---|---|---|
+| Cargo | 115 | 21 % | +11 % | 0,56 à 1,36 |
+| Pétrolier / chimiquier | 32 | 26 % | +21 % | 0,57 à 1,16 |
+| Passagers | 24 | 107 % | +107 % | 0,30 à 0,74 |
+| Ensemble | 173 | 25 % | +18 % | 0,48 à 1,26 |
+
+- **Le modèle est souvent trop haut**, surtout pour les ferries : environ 2 fois le CO₂ déclaré.
+- **La fourchette** contient la valeur déclarée d'environ 3 navires sur 4 ou plus (75 à 79 %). Elle n'est affichée que pour le CO₂ en transit.
+- **Rien n'est mesuré** à quai, en manœuvre, pour le SOx, ni pour les navires offshore.
+- **Une régression fait mieux** (14 % d'erreur médiane en validation croisée), mais elle n'est pas utilisée par l'application.
+
+Détails : page `validation.html` du site, `/validation` en local, et [validation_mrv/](validation_mrv/).
 
 ---
 
@@ -170,7 +190,7 @@ flowchart LR
 - **Python 3.14** : FastAPI pour l'API, Streamlit pour le tableau de bord, pandas pour les calculs, Pillow pour dessiner les pictogrammes.
 - **La carte** est une seule page HTML : MapLibre GL pour le fond de carte, deck.gl pour les navires, les sillages et les zones.
 - **SQLite** garde les positions 24 h, l'archive quotidienne de chaque navire sans limite, et le trafic des zones sur 400 jours.
-- **26 tests**, sans réseau, sur une base temporaire.
+- **44 tests**, sans réseau : 37 pour l'application, 7 pour la validation.
 - **La version en ligne** : GitHub Actions et GitHub Pages (voir plus bas).
 
 ---
@@ -233,7 +253,8 @@ Pour lancer les deux parties séparément :
 Pour lancer les tests :
 
 ```powershell
-.\.venv\Scripts\python -m pytest -q
+.\.venv\Scripts\python -m pytest -q                       # l'application
+.\.venv\Scripts\python -m pytest -q validation_mrv        # la validation du CO₂
 ```
 
 ---
@@ -255,14 +276,15 @@ Pour lancer les tests :
 
 **Pourquoi la Finlande ?** C'est la seule source AIS en direct, ouverte et sans compte que j'ai trouvée. aisstream.io a fermé ses inscriptions et s'arrêtera le 31/12/2026, et il n'existe pas de flux AIS gratuit en direct pour la France. J'ai aussi regardé deux sources norvégiennes. Le flux ouvert de Kystverket (licence NLOD) n'a pas répondu depuis mon réseau. Je n'ai pas encore vérifié les conditions de BarentsWatch.
 
-Les images et vidéos de ce README sont des captures du prototype, faites le 18 décembre 2026. Données : Fintraffic / digitraffic.fi (CC BY 4.0) et IMF PortWatch. Fond de carte © OpenStreetMap, © CARTO.
+Les images et vidéos de ce README sont des captures du prototype, faites le 18 décembre 2026, avant la validation du CO₂ : certaines montrent encore l'ancienne fourchette de ±30 %. Données : Fintraffic / digitraffic.fi (CC BY 4.0) et IMF PortWatch. Fond de carte © OpenStreetMap, © CARTO.
 
 ---
 
 ## ⚖️ Limites, en toute transparence
 
 - **Le direct ne couvre que les eaux finlandaises.** Ailleurs, il faudrait de l'AIS satellite, qui est payant.
-- **Les émissions sont des estimations, à ±30 %.** Elles ne sont pas encore calibrées. La propulsion des grands ferries est probablement surestimée. Le calibrage avec EU THETIS-MRV, les émissions déclarées par les navires, est la prochaine étape.
+- **Les émissions sont des estimations, non calibrées.** En transit, l'erreur médiane est de 25 % et les ferries sont environ 2 fois trop hauts. La mesure ne porte que sur un jour, en Baltique.
+- **Le filtre des sauts GPS est prudent.** Avec une position toutes les 10 minutes, il écarte aussi quelques départs de quai : ces minutes ne sont pas comptées.
 - **Les chiffres « sur toute la vie » sont des projections.** Ils prolongent quelques heures d'observation sur des décennies : ce sont des ordres de grandeur, signalés « corrélé ».
 - **Les totaux « 24 h » couvrent les heures déjà collectées.** Tant qu'il y a moins de 24 h de collecte, la carte écrit « depuis HH:MM UTC ».
 - **Le trafic des zones stratégiques est quotidien.** Il arrive avec environ 5 jours de retard.
@@ -282,7 +304,7 @@ Les images et vidéos de ce README sont des captures du prototype, faites le 18 
 
 ## 🗺️ Feuille de route
 
-- Calibrer le modèle avec EU THETIS-MRV.
+- Corriger le modèle avec EU THETIS-MRV (la comparaison est faite, le modèle n'est pas encore modifié), sur plusieurs jours et plusieurs saisons.
 - Suivre l'historique des pavillons et des propriétaires, notamment avec le Paris MoU.
 - Importer la liste de l'ONG Shipbreaking Platform et la liste européenne des chantiers agréés, pour un vrai statut de fin de vie.
 - Alerter quand un vieux navire change de pavillon ou met le cap sur une plage de démantèlement.
@@ -298,9 +320,10 @@ maritime-watch/
 ├── run.py                     ← lance l'API (et le collecteur) puis le tableau de bord
 ├── api.py                     ← API FastAPI : /ships/live, /ships/tracks, /ships/at, /eco/summary, /eco/timeline,
 │                                 /ships, /ships/{mmsi}/eco, /track, /archive, /map/icons, /zones, /zones/{id},
-│                                 /references, /status, /carte
+│                                 /references, /status, /carte, /validation
 ├── ui.py                      ← tableau de bord Streamlit (4 onglets, thème sombre)
 ├── static/carte.html          ← la carte en direct (MapLibre + deck.gl), en local comme en ligne
+├── static/validation.html     ← gabarit de la page de validation du CO₂
 ├── build_site.py              ← construit la version en ligne (fichiers JSON + carte)
 ├── .github/workflows/pages.yml ← collecte et publication sur GitHub Pages, toutes les 10 minutes
 ├── maritime_watch/
@@ -311,9 +334,12 @@ maritime-watch/
 │   ├── collector.py           ← collecte chaque minute ; fiches et Wikidata toutes les 15 min ;
 │   │                             archive toutes les 5 min ; zones toutes les 6 h
 │   ├── eco.py                 ← phases, carburant, CO₂, SOx, par navire et par jour
+│   ├── precision.py           ← erreur mesurée du CO₂ en transit, par catégorie
+│   ├── validation_page.py     ← remplit la page de validation avec les résultats
 │   ├── lifecycle.py           ← fiche cycle de vie, chiffres clés et score éco
 │   ├── flags.py               ← pavillon lu dans le MMSI, règles européennes
 │   └── icons.py               ← pictogrammes des catégories (dessinés avec Pillow)
+├── validation_mrv/            ← comparaison avec EU THETIS-MRV : scripts, tests, résultats
 ├── docs/media/                ← captures et mini-vidéos de ce README
-└── tests/                     ← 26 tests, sans réseau
+└── tests/                     ← 37 tests, sans réseau
 ```
