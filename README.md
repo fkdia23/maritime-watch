@@ -172,6 +172,8 @@ J'ai comparé le CO₂ par mille en transit de 173 navires à leurs déclaration
 
 Détails : page `validation.html` du site, `/validation` en local, et [validation_mrv/](validation_mrv/).
 
+**Le calcul à la main** : [Calcul_Maritime_Watch.pdf](Calcul_Maritime_Watch.pdf) refait ces chiffres pas à pas, du CO₂ d'un seul cargo à la régression sur 173 navires (3 pages).
+
 ---
 
 ## 🏗️ Comment c'est construit
@@ -340,6 +342,7 @@ maritime-watch/
 │   ├── flags.py               ← pavillon lu dans le MMSI, règles européennes
 │   └── icons.py               ← pictogrammes des catégories (dessinés avec Pillow)
 ├── validation_mrv/            ← comparaison avec EU THETIS-MRV : scripts, tests, résultats
+├── Calcul_Maritime_Watch.pdf  ← le calcul de l'erreur, à la main
 ├── docs/media/                ← captures et mini-vidéos de ce README
 └── tests/                     ← 37 tests, sans réseau
 ```
